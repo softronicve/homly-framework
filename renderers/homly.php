@@ -22,8 +22,14 @@ final class Render
     /** Attributes whose value is a URL — same allowlist as `Homly._URL_ATTRS` in homly.js. */
     private const URL_ATTRS = ['href', 'src', 'action', 'formaction', 'poster', 'xlink:href'];
 
-    /** Schemes accepted in a URL attribute — same as `Homly._SAFE_SCHEMES`. */
-    private const SAFE_SCHEMES = ['http', 'https', 'mailto', 'tel'];
+    /** Navigation URL attributes that accept `mailto:` and `tel:` — same as `Homly._HREF_ATTRS`. */
+    private const HREF_ATTRS = ['href', 'xlink:href'];
+
+    /** Media URL attributes that accept safe raster `data:image/*` — same as `Homly._SRC_ATTRS`. */
+    private const SRC_ATTRS = ['src', 'poster'];
+
+    /** Safe raster `data:image/` regex — same as `Homly._SAFE_DATA_IMAGE`. */
+    private const SAFE_DATA_IMAGE = '#^data:image/(?:png|jpe?g|gif|webp|avif|bmp|x-icon);#i';
 
     /**
      * Render $html (a component's inner markup — the same string that would otherwise
@@ -170,16 +176,50 @@ final class Render
         $el->setAttribute($attr, $text);
     }
 
-    /** Same allowlist as `Homly._attrAllowed` in homly.js — see its doc comment there. */
+    /** Same context-aware allowlist as `Homly._attrAllowed` in homly.js — see its doc comment there. */
     private static function attrAllowed(string $attr, string $val): bool
     {
-        if (preg_match('/^on/i', $attr) === 1 || $attr === 'srcdoc') return false;
-        if (!in_array($attr, self::URL_ATTRS, true)) return true;
-        if ($attr === 'src' && preg_match('#^data:image/#i', $val) === 1) return true;
-        $parts = parse_url($val);
-        if ($parts === false) return false;
-        if (!isset($parts['scheme'])) return true;   // ruta relativa: resuelve al esquema de la página
-        return in_array(strtolower($parts['scheme']), self::SAFE_SCHEMES, true);
+        $name = strtolower($attr);
+        if (preg_match('/^on/i', $name) === 1 || $name === 'srcdoc') return false;
+        if (!in_array($name, self::URL_ATTRS, true)) return true;
+
+        if (preg_match('/[\x00-\x1f\x7f]/', $val) === 1) return false;
+        $str = trim($val);
+        if ($str === '' || str_starts_with($str, '//')) return false;
+
+        if (in_array($name, self::SRC_ATTRS, true) && preg_match(self::SAFE_DATA_IMAGE, $str) === 1) return true;
+
+        if (preg_match('/^([a-z][a-z0-9+.-]*):/i', $str, $m) !== 1) {
+            return preg_match('#^[^/?\#]*:#', $str) !== 1;
+        }
+
+        $scheme = strtolower($m[1]);
+        if ($scheme === 'https' || $scheme === 'http') {
+            if (preg_match('#^https?://#i', $str) !== 1) return false;
+            $parts = parse_url($str);
+            $host = is_array($parts) ? strtolower((string) ($parts['host'] ?? '')) : '';
+            if ($host === '') return false;
+            if ($scheme === 'https') return true;
+            return self::isLocalEnv() && self::isLocalHost($host);
+        }
+
+        if (in_array($name, self::HREF_ATTRS, true) && ($scheme === 'mailto' || $scheme === 'tel')) {
+            return trim(substr($str, strlen($scheme) + 1)) !== '';
+        }
+
+        return false;
+    }
+
+    private static function isLocalEnv(): bool
+    {
+        return getenv('MYHOMLY_ENV') === 'local' || getenv('HOMLY_ENV') === 'local';
+    }
+
+    private static function isLocalHost(string $host): bool
+    {
+        $h = strtolower($host);
+        return in_array($h, ['localhost', '127.0.0.1', '[::1]', '::1'], true)
+            || str_ends_with($h, '.localhost');
     }
 
     /** Same conversion as `String(val)` on the client: null → '', bool → 'true'/'false'. */
