@@ -15,7 +15,7 @@ La idea es simple:
 No hay nada que instalar ni compilar. Puedes cargar `homly.js` desde un CDN, fijando la versión por tag:
 
 ```js
-import { HomlyComponent, Homly } from 'https://cdn.jsdelivr.net/gh/softronicve/homly-framework@v1.10.0/homly.js';
+import { HomlyComponent, Homly } from 'https://cdn.jsdelivr.net/gh/softronicve/homly-framework@v1.11.0/homly.js';
 ```
 
 O, para no repetir la URL en cada componente, declara un import map en tu `index.html` y usa un specifier corto:
@@ -23,7 +23,7 @@ O, para no repetir la URL en cada componente, declara un import map en tu `index
 ```html
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <script type="importmap">
-{ "imports": { "homly": "https://cdn.jsdelivr.net/gh/softronicve/homly-framework@v1.10.0/homly.js" } }
+{ "imports": { "homly": "https://cdn.jsdelivr.net/gh/softronicve/homly-framework@v1.11.0/homly.js" } }
 </script>
 ```
 
@@ -31,7 +31,7 @@ O, para no repetir la URL en cada componente, declara un import map en tu `index
 import { HomlyComponent, Homly } from 'homly';
 ```
 
-Fija siempre una versión (`@v1.10.0`); evita `@latest` o `@main` en producción, porque cambian sin aviso. También puedes descargar `homly.js` (o `homly.min.js`, la misma versión minificada que se publica en cada tag) y servirlo desde tu propio dominio.
+Fija siempre una versión (`@v1.11.0`); evita `@latest` o `@main` en producción, porque cambian sin aviso. También puedes descargar `homly.js` (o `homly.min.js`, la misma versión minificada que se publica en cada tag) y servirlo desde tu propio dominio.
 
 ## Ejemplo
 
