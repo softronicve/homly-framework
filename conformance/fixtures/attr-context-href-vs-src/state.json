@@ -1,0 +1,6 @@
+{
+    "mail": "mailto:hola@myhomly.com",
+    "dataImg": "data:image/png;base64,AAAA",
+    "dataHtml": "data:text/html,<script>alert(1)</script>",
+    "vbs": "vbscript:msgbox(1)"
+}

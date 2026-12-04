@@ -58,6 +58,37 @@ function check(string $name, bool $ok): void
 
     $onattr = Render::fragment('<div data-bind-attr="onclick:u"></div>', ['u' => 'alert(1)']);
     check('un atributo on* nunca se escribe, sea cual sea attrAllowed', !str_contains($onattr, 'onclick='));
+
+    $vbs = Render::fragment('<a data-bind-attr="href:u"></a>', ['u' => 'vbscript:msgbox(1)']);
+    check('vbscript: NO escribe href', !str_contains($vbs, 'href='));
+
+    $dataHtml = Render::fragment('<img data-bind-attr="src:u">', ['u' => 'data:text/html,<script>alert(1)</script>']);
+    check('data:text/html NO escribe src', !str_contains($dataHtml, 'src='));
+
+    $dataSvg = Render::fragment('<img data-bind-attr="src:u">', ['u' => 'data:image/svg+xml,<svg onload=alert(1)>']);
+    check('data:image/svg+xml NO escribe src', !str_contains($dataSvg, 'src='));
+
+    $protoRel = Render::fragment('<a data-bind-attr="href:u"></a>', ['u' => '//evil.example/x']);
+    check('protocol-relative // NO escribe href', !str_contains($protoRel, 'href='));
+
+    $httpExt = Render::fragment('<a data-bind-attr="href:u"></a><img data-bind-attr="src:u">', ['u' => 'http://cdn.example/a.jpg']);
+    check('http:// externo se bloquea en href y src', !str_contains($httpExt, 'href=') && !str_contains($httpExt, 'src='));
+
+    $mailSrc = Render::fragment('<a data-bind-attr="href:u"></a><img data-bind-attr="src:u">', ['u' => 'mailto:info@myhomly.com']);
+    check('mailto: permitido en href pero bloqueado en src', str_contains($mailSrc, 'href="mailto:info@myhomly.com"') && !str_contains($mailSrc, 'src='));
+
+    $dataImgHref = Render::fragment('<a data-bind-attr="href:u"></a><img data-bind-attr="src:u">', ['u' => 'data:image/png;base64,AAAA']);
+    check('data:image/png permitido en src pero bloqueado en href', !str_contains($dataImgHref, 'href=') && str_contains($dataImgHref, 'src="data:image/png;base64,AAAA"'));
+
+    $prevEnv = getenv('MYHOMLY_ENV');
+    putenv('MYHOMLY_ENV=production');
+    $httpLocalProd = Render::fragment('<img data-bind-attr="src:u">', ['u' => 'http://127.0.0.1:8190/foto.jpg']);
+    check('http:// local bloqueado fuera de entorno local', !str_contains($httpLocalProd, 'src='));
+    putenv('MYHOMLY_ENV=local');
+    $httpLocalDev = Render::fragment('<img data-bind-attr="src:u">', ['u' => 'http://127.0.0.1:8190/foto.jpg']);
+    $httpExtDev = Render::fragment('<img data-bind-attr="src:u">', ['u' => 'http://cdn.example/foto.jpg']);
+    check('http:// local permitido en entorno local pero http:// externo sigue bloqueado', str_contains($httpLocalDev, 'src="http://127.0.0.1:8190/foto.jpg"') && !str_contains($httpExtDev, 'src='));
+    putenv($prevEnv === false ? 'MYHOMLY_ENV' : 'MYHOMLY_ENV=' . $prevEnv);
 }
 
 // --- data-bind-attr: semántica booleana igual a la del cliente ----------------------

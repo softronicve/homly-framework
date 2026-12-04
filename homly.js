@@ -961,37 +961,77 @@ export class Homly {
   /** Attributes whose value is a URL: writing one unfiltered is the sink of BIND-1/CORE-16. */
   static _URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'poster', 'xlink:href']);
 
-  /** Schemes `data-bind-attr` accepts in a URL attribute (plus a scheme-less relative path). */
-  static _SAFE_SCHEMES = new Set(['http:', 'https:', 'mailto:', 'tel:']);
+  /** Navigation URL attributes that accept `mailto:` and `tel:` in addition to relative/HTTPS URLs. */
+  static _HREF_ATTRS = new Set(['href', 'xlink:href']);
+
+  /** Media URL attributes that accept safe raster `data:image/*` payloads (never SVG or HTML). */
+  static _SRC_ATTRS = new Set(['src', 'poster']);
+
+  /** Safe raster `data:image/` prefixes allowed only in media attributes (`src`, `poster`). */
+  static _SAFE_DATA_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon);/i;
+
+  /** Local hostnames where plaintext `http://` is permitted during local development. */
+  static _isLocalHost(host) {
+    const h = String(host || '').toLowerCase();
+    return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1' || h.endsWith('.localhost');
+  }
 
   /**
-   * Whether `data-bind-attr` may write `val` into `attr`. Additive, no dependencies: a
-   * plain denylist (`on*`, `srcdoc`) plus a scheme allowlist for URL attributes.
+   * Whether `data-bind-attr` may write `val` into `attr`. Context-aware allowlist aligned
+   * with `renderers/homly.php` and `myhomly.com/src/Helpers.php`:
    *
-   * - `on*` and `srcdoc` are refused outright: both turn data into code, and no legitimate
-   *   use of `data-bind-attr` needs them (an event handler is wired with `actions`, not a
-   *   bound attribute).
-   * - A URL attribute (`href`, `src`, `action`, `formaction`, `poster`, `xlink:href`) is
-   *   resolved against the document and only let through with `http:`, `https:`, `mailto:`,
-   *   `tel:` or a scheme-less relative path (`/casa/42`, `img/x.png` — those resolve to the
-   *   page's own scheme, so they pass too). `data:image/…` is allowed only in `src`, where
-   *   it can render a picture but never run.
-   * - Every other attribute (`class`, `aria-*`, `data-*`, …) is unrestricted, same as before.
+   * - `on*` and `srcdoc` are refused outright (case-insensitive).
+   * - Control characters (`\x00-\x1f`, `\x7f`) and protocol-relative URLs (`//host`) are refused.
+   * - Relative paths without a scheme (`/casa/42`, `img/x.png`, `#sec`, `?q=1`) pass.
+   * - `https://` with a valid host passes in any URL attribute.
+   * - `http://` is blocked outside local development (allowed only when both the page origin
+   *   and the target host are local: `localhost`, `*.localhost`, `127.0.0.1`, `[::1]`).
+   * - `mailto:` and `tel:` pass only in navigation attributes (`href`, `xlink:href`).
+   * - Safe raster `data:image/*` passes only in media attributes (`src`, `poster`); `data:text/html`,
+   *   `data:image/svg+xml`, `javascript:`, `vbscript:` and all other schemes are blocked.
+   * - Every other attribute (`class`, `aria-*`, `data-*`, …) is unrestricted.
    *
    * @param {string} attr - Attribute name from `data-bind-attr="attr:key"`.
    * @param {*} val - Value about to be written.
+   * @param {string} [baseURI] - Base URL for local-environment detection (defaults to `document.baseURI`).
    * @returns {boolean}
    */
-  static _attrAllowed(attr, val) {
-    if (/^on/i.test(attr) || attr === 'srcdoc') return false;
-    if (!Homly._URL_ATTRS.has(attr)) return true;
-    const str = String(val);
-    if (attr === 'src' && /^data:image\//i.test(str)) return true;
-    try {
-      return Homly._SAFE_SCHEMES.has(new URL(str, document.baseURI).protocol);
-    } catch {
-      return false;   // ni un esquema seguro ni algo que el navegador pueda resolver
+  static _attrAllowed(attr, val, baseURI = typeof document !== 'undefined' ? document.baseURI : 'https://myhomly.com/') {
+    const name = String(attr || '').toLowerCase();
+    if (/^on/i.test(name) || name === 'srcdoc') return false;
+    if (!Homly._URL_ATTRS.has(name)) return true;
+
+    const raw = String(val ?? '');
+    if (/[\x00-\x1f\x7f]/.test(raw)) return false;
+    const str = raw.trim();
+    if (!str || str.startsWith('//')) return false;
+
+    if (Homly._SRC_ATTRS.has(name) && Homly._SAFE_DATA_IMAGE.test(str)) return true;
+
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(str)) {
+      return !/^[^/?#]*:/.test(str);
     }
+
+    const scheme = str.slice(0, str.indexOf(':')).toLowerCase();
+    if (scheme === 'https' || scheme === 'http') {
+      if (!/^https?:\/\//i.test(str)) return false;
+      try {
+        const parsed = new URL(str);
+        if (!parsed.hostname) return false;
+        if (scheme === 'https') return true;
+        let baseHost = '';
+        try { baseHost = new URL(baseURI).hostname; } catch {}
+        return Homly._isLocalHost(baseHost) && Homly._isLocalHost(parsed.hostname);
+      } catch {
+        return false;
+      }
+    }
+
+    if (Homly._HREF_ATTRS.has(name) && (scheme === 'mailto' || scheme === 'tel')) {
+      return str.slice(scheme.length + 1).trim() !== '';
+    }
+
+    return false;
   }
 
   /**

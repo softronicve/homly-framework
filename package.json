@@ -1,7 +1,7 @@
 {
   "name": "homly-framework",
   "version": "1.10.0",
-  "description": "Micro-framework de Web Components con reactividad por señales. Vanilla JS, sin dependencias ni build.",
+  "description": "Micro-framework de Web Components con reactividad por señales. Vanilla JS sin dependencias de runtime.",
   "type": "module",
   "main": "homly.js",
   "exports": "./homly.js",
@@ -11,11 +11,13 @@
   ],
   "license": "MIT",
   "scripts": {
-    "test": "node tests/route-match.test.js && node tests/resource.test.js && node tests/query.test.js && node tests/list-item.test.js && node tests/load-template.test.js && node tests/debug-mode.test.js && node tests/store.test.js && node tests/errors.test.js",
+    "build": "esbuild homly.js --minify --format=esm --legal-comments=inline --outfile=homly.min.js",
+    "verify:vendor": "node scripts/verify-vendor.mjs",
+    "test": "node tests/route-match.test.js && node tests/resource.test.js && node tests/query.test.js && node tests/list-item.test.js && node tests/load-template.test.js && node tests/debug-mode.test.js && node tests/store.test.js && node tests/errors.test.js && node tests/url-security.test.js",
     "test:browser": "node tests/run-browser.mjs",
     "test:php": "php tests/render.test.php && php conformance/run.php",
     "test:all": "npm test && npm run test:browser && npm run test:php",
-    "size": "npx --yes esbuild@0.28.2 homly.js --minify --format=esm | gzip -9 | wc -c"
+    "size": "esbuild homly.js --minify --format=esm --legal-comments=inline | gzip -9 | wc -c"
   },
   "repository": {
     "type": "git",
@@ -29,6 +31,7 @@
     "no-build"
   ],
   "devDependencies": {
+    "esbuild": "0.28.2",
     "puppeteer-core": "^25.12.0"
   }
 }

@@ -1,5 +1,9 @@
 [
     {
+        "name": "attr-blocked-http-external",
+        "mode": "template"
+    },
+    {
         "name": "attr-blocked-scheme",
         "mode": "template"
     },
@@ -13,6 +17,10 @@
     },
     {
         "name": "attr-bool-true",
+        "mode": "template"
+    },
+    {
+        "name": "attr-context-href-vs-src",
         "mode": "template"
     },
     {

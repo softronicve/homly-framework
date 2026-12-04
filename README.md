@@ -633,10 +633,13 @@ Para un panel de administración (o cualquier SPA con muchas secciones) el patr�
 ## Tests
 
 ```bash
-npm test           # lógica pura, Node, sin navegador
+npm ci --ignore-scripts  # instala las herramientas de desarrollo fijadas en el lockfile
+npm run build          # genera homly.min.js con el esbuild fijado
+npm run verify:vendor  # compara los SHA-256 con el portal del directorio hermano
+npm test               # lógica pura, Node, sin navegador
 npm run test:browser   # ciclo de vida, DOM, eventos confiables (usa Chrome + puppeteer-core, solo de desarrollo)
 npm run test:php       # renderers/homly.php + el kit de conformidad (necesita PHP 8.4)
-npm run size            # tamaño real, minificado y gzip -9 (esbuild vía npx, solo de desarrollo)
+npm run size           # tamaño real, minificado y gzip -9
 ```
 
 `npm test` corre con el `assert` de Node: sin dependencias de runtime, sin build. Cubre

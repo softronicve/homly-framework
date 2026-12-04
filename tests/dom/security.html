@@ -90,6 +90,29 @@
     await tick();
     check('data:text/html (no image/) se bloquea incluso en src', el.querySelector('#img').getAttribute('src') === null);
 
+    s.state.url = 'data:image/svg+xml,<svg onload="window.__homPwn()">';
+    await tick();
+    check('data:image/svg+xml se bloquea en src', el.querySelector('#img').getAttribute('src') === null);
+
+    s.state.url = 'mailto:agente@ejemplo.com';
+    await tick();
+    check('mailto: se bloquea en src (solo válido en href)', el.querySelector('#img').getAttribute('src') === null);
+
+    s.state.url = 'http://cdn.example/foto.jpg';
+    await tick();
+    check('http:// externo se bloquea en href y src',
+      el.querySelector('#lnk').getAttribute('href') === null && el.querySelector('#img').getAttribute('src') === null);
+
+    s.state.url = '//evil.example/phish';
+    await tick();
+    check('protocol-relative // se bloquea en href y src',
+      el.querySelector('#lnk').getAttribute('href') === null && el.querySelector('#img').getAttribute('src') === null);
+
+    s.state.url = 'http://127.0.0.1:8190/foto.jpg';
+    await tick();
+    check('http:// local pasa en entorno local',
+      el.querySelector('#img').getAttribute('src') === 'http://127.0.0.1:8190/foto.jpg');
+
     // --- on* y srcdoc: denylist puro, nunca se escriben -----------------------------
     s.state.onattr = 'window.__homPwn()';
     await tick();

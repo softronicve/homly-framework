@@ -1,0 +1,7 @@
+*.js text=auto eol=lf
+*.php text=auto eol=lf
+*.html text=auto eol=lf
+*.css text=auto eol=lf
+*.json text=auto eol=lf
+*.md text=auto eol=lf
+*.mjs text=auto eol=lf
