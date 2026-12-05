@@ -248,8 +248,8 @@ s.computed('visibles', ['propiedades', 'soloConFoto'],
 
 ## SSR sin Node: adopción, siembra y `renderers/homly.php`
 
-homly.js puede hidratar HTML que un servidor ya renderizó, sin refetch y sin
-recrear nodos — protocolo pensado para un backend PHP (u otro), no para Node:
+homly.js puede hidratar HTML que el servidor ya renderizó, sin refetch y sin
+recrear nodos. Los renderers PHP y Rust usan el mismo protocolo.
 
 - **El host se marca con `data-homly-ssr`.** Tiene prioridad sobre la heurística de
   "¿ya tiene hijos?": aunque el contenido renderizado quede vacío (una lista sin
@@ -309,6 +309,24 @@ fixtures (`template.html` + `state.json` + `expected.html`), un runner
 el `expected.html` commiteado, y el oráculo `tests/dom/conformance.html`, que hidrata
 esos mismos `expected.html` con homly.js y confirma cero mutaciones, el estado leído
 del DOM igual al `state.json` y la interacción funcionando.
+
+## SSR universal opcional en Rust
+
+Para CSR, importa `homly.js` o `homly.min.js` por CDN como ESM en `@v1.11.0`. El navegador funciona sin compilación, Rust ni WASM.
+
+Para SSR, `crates/homly-ssr` recibe la plantilla interior del componente y el estado JSON de la petición. Inserta el HTML resultante en el host con `data-homly-ssr` y carga el mismo ESM para hidratarlo. Usa `seed: false` para fragmentos bajo una isla existente.
+
+~~~rust
+use homly_ssr::{RenderOptions, render_template};
+
+let html = render_template(
+    r#"<h1 data-bind="titulo"></h1>"#,
+    r#"{"titulo":"Casas en Barquisimeto"}"#,
+    RenderOptions::default(),
+)?;
+~~~
+
+El mismo motor ofrece `wasm32-unknown-unknown` para Node.js, Cloudflare Workers, Deno, Bun, Go con wazero y Python con wasmtime, y una biblioteca C-ABI para PHP 8.4 FFI y servidores nativos. [SPEC-012](docs/specs/SPEC-012-rust-universal-ssr.md) documenta cómo compilar, cargar y verificar los binarios por SHA-256.
 
 ## Eventos: `data-action="evento->acción"`
 
@@ -639,6 +657,7 @@ npm run verify:vendor  # compara los SHA-256 con el portal del directorio herman
 npm test               # lógica pura, Node, sin navegador
 npm run test:browser   # ciclo de vida, DOM, eventos confiables (usa Chrome + puppeteer-core, solo de desarrollo)
 npm run test:php       # renderers/homly.php + el kit de conformidad (necesita PHP 8.4)
+cargo test             # SSR Rust, conformidad compartida, seguridad y ABI (con toolchain Rust)
 npm run size           # tamaño real, minificado y gzip -9
 ```
 

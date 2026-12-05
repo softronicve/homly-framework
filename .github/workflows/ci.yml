@@ -1,12 +1,12 @@
 name: CI
 
-on: [push, pull_request, workflow_dispatch]
+on: [push, pull_request, merge_group, workflow_dispatch]
 
 permissions:
   contents: read
 
 jobs:
-  verify:
+  web-php:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -26,5 +26,51 @@ jobs:
         run: |
           git diff --exit-code -- homly.min.js
           php -l renderers/homly.php
+          php -l renderers/homly-ffi.php
       - run: npm test
+      - run: npm run test:browser
+      - run: php tests/render.test.php
       - run: php conformance/run.php
+      - run: git diff --exit-code -- conformance/fixtures/index.json
+      - run: php tests/render-ffi.test.php
+
+  rust:
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: '1.98.1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - uses: shivammathur/setup-php@accd6127cb78bee3e8082180cb391013d204ef9f # 2.37.0
+        with:
+          php-version: '8.4'
+          extensions: ffi
+          coverage: none
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release --target wasm32-unknown-unknown
+      - run: node crates/homly-ssr/tests/wasm-smoke.mjs
+      - run: cargo check --locked --target wasm32-unknown-unknown --features wasm
+      - name: Test PHP FFI with the native library
+        run: |
+          cargo build --locked
+          (cd target/debug && sha256sum libhomly_ssr.so > SHA256SUMS)
+          php -d ffi.enable=1 tests/render-ffi.test.php target/debug/libhomly_ssr.so
+          php -d ffi.enable=0 tests/render-ffi.test.php target/debug/libhomly_ssr.so target/debug/SHA256SUMS disabled
+
+  verify:
+    needs: [web-php, rust]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require web, PHP and Rust verification
+        env:
+          WEB_PHP_RESULT: ${{ needs.web-php.result }}
+          RUST_RESULT: ${{ needs.rust.result }}
+        run: test "$WEB_PHP_RESULT" = success && test "$RUST_RESULT" = success
