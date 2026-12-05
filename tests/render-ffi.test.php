@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/../renderers/homly-ffi.php';
 
+use Homly\LimitExceeded;
 use Homly\Render;
 use Homly\RenderFfi;
 
@@ -47,6 +48,20 @@ foreach ($parity as $index => [$source, $data, $expected]) {
     check($fallback->fragment($source, $data) === $expected, 'fallback follows shared binding semantics #'.($index + 1));
 }
 
+$loop = '<template data-for="rows" data-key="id"><p></p></template>';
+$overLimit = ['rows' => array_fill(0, 10001, null)];
+foreach ([
+    'php' => static fn () => Render::fragment($loop, $overLimit),
+    'ffi fallback' => static fn () => $fallback->fragment($loop, $overLimit),
+] as $name => $render) {
+    try {
+        $render();
+        throw new LogicException("$name accepted too many rows");
+    } catch (LimitExceeded $error) {
+        check($error->limit === 'max_loop_items', "$name raises a typed limit error");
+    }
+}
+
 if ($library === null) exit(0);
 
 if (($argv[3] ?? '') === 'disabled') {
@@ -75,10 +90,10 @@ try {
 }
 
 try {
-    $native->fragment('<template data-for="rows" data-key="id"><p></p></template>', ['rows' => array_fill(0, 10001, null)]);
+    $native->fragment($loop, $overLimit);
     throw new LogicException('native limit did not run');
-} catch (RuntimeException $error) {
-    check(str_contains($error->getMessage(), 'max_loop_items'), 'surfaces native limits without retrying in PHP');
+} catch (LimitExceeded $error) {
+    check($error->limit === 'max_loop_items', 'surfaces native limits without retrying in PHP');
 }
 
 try {

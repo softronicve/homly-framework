@@ -4,6 +4,15 @@ declare(strict_types=1);
 
 namespace Homly;
 
+/** A renderer refused an input or expansion limit. */
+final class LimitExceeded extends \RuntimeException
+{
+    public function __construct(public readonly string $limit, string $message, ?\Throwable $previous = null)
+    {
+        parent::__construct($message, previous: $previous);
+    }
+}
+
 /** PHP 8.4 renderer for the Homly hydration protocol. */
 final class Render
 {
@@ -54,7 +63,7 @@ final class Render
             $json = json_encode((object) $state, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES, self::MAX_DEPTH);
         } catch (\JsonException $error) {
             if ($error->getCode() === JSON_ERROR_DEPTH) {
-                throw new \RuntimeException('render limit exceeded: max_nesting_depth ('.self::MAX_DEPTH.')', previous: $error);
+                throw new LimitExceeded('max_nesting_depth', 'render limit exceeded: max_nesting_depth ('.self::MAX_DEPTH.')', previous: $error);
             }
             throw $error;
         }
@@ -324,7 +333,7 @@ final class Render
     private static function checkLimit(string $name, int $used, int $maximum): void
     {
         if ($used > $maximum) {
-            throw new \RuntimeException("render limit exceeded: $name ($maximum)");
+            throw new LimitExceeded($name, "render limit exceeded: $name ($maximum)");
         }
     }
 }

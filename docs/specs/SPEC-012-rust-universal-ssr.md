@@ -1,10 +1,10 @@
-# SPEC-012 · Motor SSR universal en Rust
+# SPEC-012 · Motor SSR universal en Rust · v2.0.0
 
 Base de interoperabilidad: [Homly v1.11.0](https://github.com/softronicve/homly-framework/releases/tag/v1.11.0). Alcance: motor SSR, hidratación compatible, límites de renderizado y distribución de sus interfaces binarias.
 
 ## Arquitectura y modos
 
-- **CSR directo.** Carga `homly.js` o `homly.min.js` como ESM por CDN con un tag fijo. `@v1.11.0` sigue disponible para CSR. Para hidratar las nuevas directivas usa el ESM del mismo tag que el renderer. El navegador carga las plantillas, enlaza el store y ejecuta el ciclo de vida. Este modo funciona sin build, Rust, WASM ni FFI.
+- **CSR directo.** Carga `homly.js` o `homly.min.js` como ESM por CDN con el tag fijo `@v2.0.0`. Para hidratar las nuevas directivas usa el ESM del mismo tag que el renderer. El navegador carga las plantillas, enlaza el store y ejecuta el ciclo de vida. Este modo funciona sin build, Rust, WASM ni FFI.
 - **SSR opcional.** El servidor pasa el HTML interior de un componente y el estado JSON de la petición a `crates/homly-ssr`. Inserta el resultado en un host con `data-homly-ssr`. El mismo ESM hidrata los nodos existentes. `renderers/homly.php` también está disponible como renderer PHP 8.4 independiente.
 - El workspace Cargo contiene un crate con un núcleo común para `rlib`, `cdylib` nativo y `cdylib` Wasm. `dom_query` y `html5ever` analizan fragmentos y conservan el contenido inerte de `template`. `serde` y `serde_json` manejan JSON, `url` valida autoridades con el estándar WHATWG y `ryu-js` convierte números como ECMAScript. `wasm-bindgen` es opcional. El motor opera en memoria y carece de dependencias nativas de terceros.
 
@@ -100,6 +100,8 @@ En `myhomly.com`, `src/vendor/homly-ffi.php` es opcional. Si se copia, registra 
 
 ## Wasm `wasm32-unknown-unknown`
 
+La [guía SSR](../ssr.md) muestra el uso de los wrappers oficiales en JS, Go y Python. Todos consumen el binario crudo y gestionan la memoria por el usuario. La ABI y los bindings generados que se detallan aquí también sirven a integradores de bajo nivel.
+
 ~~~sh
 rustup target add wasm32-unknown-unknown
 cargo build --locked --release --target wasm32-unknown-unknown
@@ -123,7 +125,7 @@ Referencias: [destino Rust](https://doc.rust-lang.org/rustc/platform-support/was
 Al publicar en [GitHub Releases](https://github.com/softronicve/homly-framework/releases) un release con un tag `v*`, [Release SSR](../../.github/workflows/release-ssr.yml) compila el commit del tag con `Cargo.lock`, ejecuta pruebas y adjunta estos archivos:
 
 - Bibliotecas con triple de destino en el nombre para Linux GNU x86_64 y arm64, macOS x86_64 y arm64, y Windows MSVC x86_64.
-- `homly-ssr-wasm32-unknown-unknown.tar.gz`, con el Wasm crudo en `raw/`, CommonJS en `nodejs/` y ESM en `web/`.
+- `homly-ssr-wasm32-unknown-unknown.tar.gz`, con el Wasm crudo en `raw/`, CommonJS en `nodejs/`, ESM en `web/` y los wrappers oficiales en `bindings/js/` y `bindings/python/`. El paquete Go se instala desde el módulo `github.com/softronicve/homly-framework/v2`.
 - `SHA256SUMS` con una entrada para cada biblioteca y para el paquete Wasm.
 
 El repositorio debe permitir que el workflow adjunte assets a un release publicado. Conserva el nombre de la biblioteca descargada para que coincida con el manifiesto.

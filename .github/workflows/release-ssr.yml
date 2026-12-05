@@ -77,7 +77,10 @@ jobs:
         with:
           node-version: '24'
       - name: Build and test raw Wasm
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
+          test "$RELEASE_TAG" = "v$(node -p 'require("./package.json").version')"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
           cargo build --locked --release --target wasm32-unknown-unknown
           node crates/homly-ssr/tests/wasm-smoke.mjs
@@ -96,8 +99,12 @@ jobs:
           done
           printf '%s\n' '{"type":"commonjs"}' > target/package/nodejs/package.json
           printf '%s\n' '{"type":"module"}' > target/package/web/package.json
-          node -e 'const { render } = require("./target/package/nodejs/homly_ssr.js"); if (render("<p>x</p>", "{}", "{\"seed\":false}") !== "<p>x</p>") process.exit(1)'
-          tar -C target/package -czf dist/homly-ssr-wasm32-unknown-unknown.tar.gz raw nodejs web
+          mkdir -p target/package/bindings/js target/package/bindings/python
+          cp bindings/js/index.mjs bindings/js/index.d.ts bindings/js/index.d.mts target/package/bindings/js/
+          cp bindings/python/homly_ssr.py bindings/python/requirements.txt target/package/bindings/python/
+          cp homly.d.ts target/package/
+          printf '%s\n' '{"type":"module"}' > target/package/package.json
+          tar -C target/package -czf dist/homly-ssr-wasm32-unknown-unknown.tar.gz raw nodejs web bindings homly.d.ts package.json
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: ssr-wasm

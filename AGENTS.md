@@ -2,7 +2,7 @@
 
 ## Modos de uso
 
-- Conserva el CSR directo como ESM por CDN con tag fijo (`@v1.11.0` sigue disponible) sin compilación ni toolchain Rust. Usa el mismo tag del renderer y del ESM para hidratar las directivas nuevas. Mantén disponibles `homly.js`, `homly.min.js`, `renderers/homly.php` y `conformance/`.
+- Conserva el CSR directo como ESM por CDN con tag fijo (`@v2.0.0`) sin compilación ni toolchain Rust. Usa el mismo tag del renderer y del ESM para hidratar las directivas nuevas. Mantén disponibles `homly.js`, `homly.min.js`, `renderers/homly.php` y `conformance/`.
 - El SSR universal es opcional y vive en `crates/homly-ssr`. Comparte con PHP y JS los fixtures, las marcas de hidratación y la política de URL por contexto. Consulta [SPEC-012](docs/specs/SPEC-012-rust-universal-ssr.md) para las interfaces Rust, WASM y C-ABI.
 
 ## Seguridad
@@ -19,6 +19,6 @@
 - Usa Node 24, `npm ci --ignore-scripts` y `npm run build`. El build usa el esbuild fijado en `package-lock.json`. Mantén LF y genera `homly.min.js` a partir de `homly.js`.
 - Después de publicar la revisión del framework en `main`, si cambia un artefacto copia los archivos completos a `myhomly.com/public/assets/vendor/homly.min.js` y `myhomly.com/src/vendor/homly.php`. Si el portal habilita FFI, copia también `renderers/homly-ffi.php` a `myhomly.com/src/vendor/homly-ffi.php`. Actualiza el SHA-256 y la versión correspondiente en cada `VENDOR.md`.
 - Ejecuta `npm run verify:vendor` con el portal en el directorio hermano `myhomly.com`, o `npm run verify:vendor -- <ruta-del-portal>`. Registra la revisión publicada de origen en el `VENDOR.md` de los assets del portal. El CI del portal coteja las copias con esa revisión pública.
-- Ejecuta `npm test` y `php conformance/run.php` con PHP 8.4 antes de publicar.
+- Ejecuta `npm test`, `npm run size` y `php conformance/run.php` con PHP 8.4 antes de publicar. Mantén alineadas la versión npm, Cargo y el tag de release. El check de API coteja diagnósticos, declaraciones TypeScript, métricas y SRI.
 - Si hay toolchain Rust, ejecuta `cargo test --locked`, `cargo fmt --all --check` y `cargo clippy --locked --all-targets -- -D warnings`. Compila el Wasm crudo y ejecuta `node crates/homly-ssr/tests/wasm-smoke.mjs`.
 - Mantén `verify` como check requerido para `main` en GitHub. El job exige que pasen `web-php` y `rust`, incluidos los fixtures e integración FFI. El workflow de release usa `Cargo.lock` y adjunta `SHA256SUMS` al publicar un release con tag `v*`.

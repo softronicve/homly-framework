@@ -52,7 +52,7 @@ final class RenderFfi
             return Render::template($html, $state, $seed);
         }
         if (strlen($html) > Render::MAX_TEMPLATE_BYTES) {
-            throw new \RuntimeException('render limit exceeded: max_template_bytes ('.Render::MAX_TEMPLATE_BYTES.')');
+            throw new LimitExceeded('max_template_bytes', 'render limit exceeded: max_template_bytes ('.Render::MAX_TEMPLATE_BYTES.')');
         }
         $json = Render::encodeState($state);
         $options = json_encode([
@@ -73,6 +73,9 @@ final class RenderFfi
             return $result['html'];
         }
         if (($result['ok'] ?? null) === false && is_string($result['error'] ?? null)) {
+            if (($result['error_code'] ?? null) === 'limit_exceeded' && is_string($result['limit'] ?? null)) {
+                throw new LimitExceeded($result['limit'], $result['error']);
+            }
             throw new \RuntimeException($result['error']);
         }
         throw new \RuntimeException('Homly SSR returned a malformed response');
