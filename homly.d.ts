@@ -80,7 +80,6 @@ export class Homly {
   static pendingRequests: Map<string, Promise<string>>;
   static listItems: WeakMap<HTMLElement, StoreLike>;
   static messages: { loadError: string };
-  static styleMode: 'inline' | null;
   static styleNonce: string | null;
 
   static loadTemplate(url: string): Promise<string>;

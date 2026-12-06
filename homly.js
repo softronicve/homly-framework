@@ -51,16 +51,7 @@ export class Homly {
   /** User-facing strings the runtime shows; override to translate or reword. */
   static messages = { loadError: 'No se pudo cargar este contenido. Intenta recargar la página.' };
 
-  /**
-   * `'inline'` reverts the scoped-CSS injection to the pre-1.10 behaviour — one
-   * `<style data-homly-scope>` per component INSTANCE — for a site that can't yet
-   * serve `style-src 'self'`. Default (`null`): one shared stylesheet per component
-   * CLASS via `document.adoptedStyleSheets` (CSP-1) — see {@link Homly._installSheet}.
-   * @type {?'inline'}
-   */
-  static styleMode = null;
-
-  /** Nonce written on the fallback `<style>` tag (inline mode, or no adoptedStyleSheets). */
+  /** Nonce written on the fallback `<style>` tag when constructable stylesheets are unavailable. */
   static styleNonce = null;
 
   /** Component tags (or `'*'` for the shared base rules) whose stylesheet is already installed. */
@@ -1091,7 +1082,7 @@ export class Homly {
     document.head.appendChild(el);
   }
 
-  /** Install the page-wide `[hidden]`/error rules exactly once (any styleMode). */
+  /** Install the page-wide `[hidden]`/error rules exactly once. */
   static _ensureBaseStyle() {
     if (Homly._stylesInstalled.has('*')) return;
     Homly._stylesInstalled.add('*');
@@ -1375,20 +1366,14 @@ export class HomlyComponent extends HTMLElement {
     const resolve = (path) => (this.basePath ? new URL(path, this.basePath).href : path);
 
     // Smart hydration: only fetch the HTML if the element is empty; if it already
-    // has content (pre-render / SSR), leave it untouched. The scoped CSS is added
-    // unless the content already shipped its own <style data-homly-scope>.
+    // has content (pre-render / SSR), leave it untouched.
     // FIX SSR-1(e): `data-homly-ssr` overrides the `children.length` heuristic — the
     // server is stating it directly, so a host that ends up empty for some other reason
     // (a filtered-out list, a conditionally-empty template) is still never refetched.
     const needsTemplate = !this.hasAttribute('data-homly-ssr')
       && this.children.length === 0 && (this.templateUrl || this.template);
-    // FIX CSP-1/PERF-11: the default ('shared') mode installs ONE stylesheet per
-    // component CLASS (see `Homly._installSheet`, below) — a tag already installed
-    // needs no fetch/build at all, regardless of how many instances mount. `styleMode
-    // = 'inline'` opts back into 1.9's one-`<style>`-per-INSTANCE behaviour.
-    const needsStyle = Homly.styleMode === 'inline'
-      ? !this.querySelector(':scope > style[data-homly-scope]') && (this.styleUrl || this.styles)
-      : !Homly._stylesInstalled.has(this.localName) && (this.styleUrl || this.styles);
+    // Instances of the same component tag share its scoped stylesheet.
+    const needsStyle = !Homly._stylesInstalled.has(this.localName) && (this.styleUrl || this.styles);
 
     // Fetch HTML and CSS up front (in parallel) so we can apply both in a single
     // synchronous step. If we set innerHTML and then `await` the stylesheet, the
@@ -1404,27 +1389,19 @@ export class HomlyComponent extends HTMLElement {
     // desconectado, y quedarían timers/suscripciones vivos para siempre.
     if (signal.aborted || !this.isConnected) return;
 
-    // innerHTML replaces children, so set it first and then prepend the <style>.
     if (needsTemplate) {
       this.innerHTML = this.templateUrl ? tplText : this.template();
     }
-    if (needsStyle) {
+    // Another instance may have installed the tag's stylesheet during the fetch.
+    if (needsStyle && !Homly._stylesInstalled.has(this.localName)) {
       const cssText = this.styleUrl ? cssFile : this.styles;
       if (cssText) {
         // FIX ROUTER-8: sin soporte de @scope (CSSScopeRule ausente), envolver con el tag
         // como selector (CSS nesting, más compatible) en vez de dejar el CSS sin escopar.
         const supportsScope = typeof CSSScopeRule !== 'undefined';
-        if (Homly.styleMode === 'inline') {
-          const styleBlock = document.createElement('style');
-          styleBlock.setAttribute('data-homly-scope', '');
-          if (Homly.styleNonce) styleBlock.nonce = Homly.styleNonce;
-          styleBlock.textContent = supportsScope ? `@scope {\n${cssText}\n}` : `${this.localName} {\n${cssText}\n}`;
-          this.prepend(styleBlock);
-        } else {
-          Homly._stylesInstalled.add(this.localName);
-          Homly._installSheet(this.localName,
-            supportsScope ? `@scope (${this.localName}) {\n${cssText}\n}` : `${this.localName} {\n${cssText}\n}`);
-        }
+        Homly._stylesInstalled.add(this.localName);
+        Homly._installSheet(this.localName,
+          supportsScope ? `@scope (${this.localName}) {\n${cssText}\n}` : `${this.localName} {\n${cssText}\n}`);
       }
     }
     Homly._ensureBaseStyle();

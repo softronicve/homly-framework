@@ -3,7 +3,7 @@
 <title>homly — CSP-1: style-src 'self', cero violaciones con el modo compartido</title>
 <p>Ver la consola / <code>npm run test:browser</code>. Esta página corre sola. Servida
   (ver <code>tests/run-browser.mjs</code>) con la cabecera
-  <code>Content-Security-Policy: style-src 'self'</code>.</p>
+  <code>Content-Security-Policy: style-src 'self' 'nonce-homly-test'</code>.</p>
 <div id="stage"></div>
 
 <script type="module">
@@ -39,24 +39,32 @@
     await tick(20);
     check('0 violaciones de style-src con el modo compartido (default)', violations.length === 0);
 
-    // ============================================================================
-    // Contraste: el opt-out `styleMode = 'inline'` SÍ es un <style> — bajo esta misma
-    // CSP estricta, el navegador lo bloquea (por eso 'inline' no es el default en 1.10).
-    // ============================================================================
-    Homly.styleMode = 'inline';
+    check('styleMode ya no forma parte de la API', !('styleMode' in Homly));
+
+    // Simula un navegador sin hojas construibles bajo una CSP que autoriza el nonce.
+    const replaceSync = CSSStyleSheet.prototype.replaceSync;
+    const sheets = document.adoptedStyleSheets.length;
+    CSSStyleSheet.prototype.replaceSync = undefined;
+    Homly.styleNonce = 'homly-test';
     try {
-      class CspInline extends HomlyComponent {
-        get styles() { return 'p { color: rgb(9, 9, 9); }'; }
-        get template() { return () => '<p id="txt2">inline</p>'; }
+      class CspFallback extends HomlyComponent {
+        get styles() { return 'p { color: rgb(9, 8, 7); }'; }
+        get template() { return () => '<p>fallback</p>'; }
       }
-      customElements.define('csp-inline', CspInline);
-      const el2 = document.createElement('csp-inline');
-      stage.appendChild(el2);
+      customElements.define('csp-fallback', CspFallback);
+      const a = stage.appendChild(document.createElement('csp-fallback'));
+      const b = stage.appendChild(document.createElement('csp-fallback'));
       await tick(40);
-      check('el opt-out "inline" SÍ dispara una violación bajo esta CSP (por eso no es el default)',
-        violations.some((d) => d.startsWith('style-src')));
+      const styles = document.head.querySelectorAll('style[data-homly-scope="csp-fallback"]');
+      check('el fallback instala un solo style por tag con el nonce autorizado',
+        styles.length === 1 && styles[0].nonce === 'homly-test');
+      check('el fallback estiliza ambas instancias sin hojas nuevas ni violaciones',
+        getComputedStyle(a.querySelector('p')).color === 'rgb(9, 8, 7)'
+        && getComputedStyle(b.querySelector('p')).color === 'rgb(9, 8, 7)'
+        && document.adoptedStyleSheets.length === sheets && violations.length === 0);
     } finally {
-      Homly.styleMode = null;
+      Homly.styleNonce = null;
+      CSSStyleSheet.prototype.replaceSync = replaceSync;
     }
   });
 </script>

@@ -5,6 +5,7 @@
 - Motor SSR universal en Rust con WASM para JS, Go y Python, y biblioteca nativa para PHP FFI. El renderer PHP independiente sigue disponible.
 - Tipos del ESM y de los bindings, verificación de API y CI del protocolo. Los assets de release se generan desde el tag y se verifican con `SHA256SUMS`.
 - Límites de plantilla, estado, profundidad, ítems y expansión. Fallar un límite produce un error tipado sin HTML parcial.
+- Los bindings Go y Python reutilizan un módulo WASM compilado y asignan una instancia exclusiva a cada render concurrente.
 
 ### Migration Guide (v1.11.0 → v2.0.0)
 
@@ -15,7 +16,7 @@
 | Identidad de lista | Se descartan claves ausentes o nulas y se conserva la primera fila por identidad textual. `1` y `"1"` representan la misma identidad. Usa un campo estable y único como `data-key`. `data-index` conserva la posición de origen y se actualiza al reordenar. |
 | Atributos calificados | El último `:` separa el nombre y la clave en `data-bind-attr`. `xlink:href:url` escribe en el namespace XLink. Renombra las claves de estado con dos puntos usadas por esta directiva. |
 | Entradas fuera de límites | Divide los renderizados grandes o controla `LimitExceeded`. Mantén los límites bajo control del servidor. |
-| CSS | `Homly.styleMode = 'inline'` y `Homly.styleNonce` siguen disponibles. El modo predeterminado comparte hojas construibles y el fallback de estilos usa un nonce si lo configuras. |
+| CSS | Se elimina `Homly.styleMode`. Borra las asignaciones a esa propiedad. Homly instala una hoja compartida por tag mediante `adoptedStyleSheets`. Configura `Homly.styleNonce` para autorizar el `<style>` compartido del fallback bajo CSP. |
 
 Actualiza juntos el ESM, las plantillas hidratadas, el renderer y los tipos. Fija los imports CDN a `@v2.0.0` y recalcula SRI para el archivo elegido. Al vendorizar en otro repositorio copia los artefactos completos y actualiza sus hashes y revisión de origen. [Primeros pasos](docs/getting-started.md) · [Guía SSR](docs/ssr.md)
 

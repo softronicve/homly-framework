@@ -68,7 +68,7 @@ Extiende `HomlyComponent` y regístralo con `customElements.define`. Usa `templa
 - `prefetch(path)` adelanta el loader. Los enlaces del router precargan en hover o focus. `evict(path)` desaloja una ruta keep-alive, con teardown. El router expone `root`, `routes`, `keepAlive`, `alive`, `prefetched` y `current`.
 - `Homly.head(tags)` escribe `title`, canonical, JSON-LD y metadatos. Los prefijos `og:`, `article:`, `product:`, `profile:` y `fb:` usan `property`. `null` o texto vacío quitan los metadatos, canonical y JSON-LD. Para `title`, `null` conserva el título y `""` lo vacía. Los scrapers necesitan esos valores en el HTML inicial.
 - `Homly.loadTemplate(url)` carga HTML o CSS como texto. `templateCache` guarda las respuestas y `pendingRequests` colapsa peticiones simultáneas. `listItems` permite consultar el store de una fila.
-- `Homly.messages.loadError` cambia el texto de error. `styleMode` y `styleNonce` controlan la inyección descrita en [seguridad](security.md#csp-estricta).
+- `Homly.messages.loadError` cambia el texto de error. `Homly.styleNonce` configura el nonce de la hoja de respaldo cuando el navegador carece de hojas construibles. [CSP estricta](security.md#csp-estricta)
 
 ## Diagnósticos
 

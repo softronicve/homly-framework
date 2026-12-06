@@ -15,9 +15,9 @@ Homly enlaza HTML declarado con señales y Web Components. El ESM del navegador 
 Métricas del ESM del navegador con el build fijado en `package-lock.json`. El WASM y los wrappers se distribuyen por separado.
 
 ~~~text
-homly.js: 1884 lines, 93816 bytes
-homly.min.js: 19 lines, 23700 bytes
-homly.min.js gzip -9: 9202 bytes
+homly.js: 1861 lines, 92532 bytes
+homly.min.js: 15 lines, 23384 bytes
+homly.min.js gzip -9: 9136 bytes
 ~~~
 
 ## Desarrollo

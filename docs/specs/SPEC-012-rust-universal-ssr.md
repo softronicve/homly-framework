@@ -102,6 +102,8 @@ En `myhomly.com`, `src/vendor/homly-ffi.php` es opcional. Si se copia, registra 
 
 La [guía SSR](../ssr.md) muestra el uso de los wrappers oficiales en JS, Go y Python. Todos consumen el binario crudo y gestionan la memoria por el usuario. La ABI y los bindings generados que se detallan aquí también sirven a integradores de bajo nivel.
 
+Go y Python comparten el módulo compilado y prestan una memoria lineal exclusiva a cada render. Admiten hasta 32 y 16 llamadas simultáneas, respectivamente. Cada pool conserva hasta ocho instancias inactivas y descarta las que superan 8 MiB de memoria o devuelven un error del motor.
+
 ~~~sh
 rustup target add wasm32-unknown-unknown
 cargo build --locked --release --target wasm32-unknown-unknown

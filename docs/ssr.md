@@ -130,7 +130,9 @@ Configura `wrangler.jsonc` y abre el entorno local con `npx wrangler dev`. [Asse
 
 ## Go
 
-En la carpeta que tiene `raw/homly_ssr.wasm` y `public/card.js`, inicializa un módulo con `go mod init example.com/listing`. Instala el paquete con `go get github.com/softronicve/homly-framework/v2/bindings/go/homlyssr@v2.0.0` y ejecuta `go run .` con este `main.go`. El wrapper compila una vez y aísla la instancia de cada render. Comprueba la cancelación antes y después de entrar al motor. Un render ya iniciado termina con sus límites activos.
+En la carpeta que tiene `raw/homly_ssr.wasm` y `public/card.js`, inicializa un módulo con `go mod init example.com/listing`. Instala el paquete con `go get github.com/softronicve/homly-framework/v2/bindings/go/homlyssr@v2.0.0` y ejecuta `go run .` con este `main.go`.
+
+Comparte un `Renderer` entre peticiones. Compila una vez y presta una instancia WASM exclusiva a cada llamada, con hasta 32 renders simultáneos. Una llamada en espera puede cancelarse mediante su contexto. Una llamada que ya entró al motor termina con sus límites activos. `Close` espera los renders activos y libera el runtime.
 
 ~~~go
 package main
@@ -171,10 +173,10 @@ func main() {
 
 ## Python
 
-Desde la raíz del paquete extraído, instala `wasmtime` con `python -m pip install -r bindings/python/requirements.txt`. Guarda `app.py` y lanza `python app.py`. El wrapper serializa las llamadas al store de Wasmtime y cierra sus recursos al salir del contexto.
+Desde la raíz del paquete extraído, instala `wasmtime` con `python -m pip install -r bindings/python/requirements.txt`. Guarda `app.py` y lanza `python app.py`. Comparte un `Renderer` entre hilos. Compila una vez y presta un store y una instancia Wasmtime exclusivos a cada llamada, con hasta 16 renders simultáneos. El contexto espera las llamadas activas al salir y libera los recursos.
 
 ~~~python
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from bindings.python.homly_ssr import Renderer
@@ -203,7 +205,7 @@ with Renderer("raw/homly_ssr.wasm") as engine:
             self.end_headers()
             self.wfile.write(body)
 
-    with HTTPServer(("127.0.0.1", 8080), App) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 8080), App) as server:
         server.serve_forever()
 ~~~
 

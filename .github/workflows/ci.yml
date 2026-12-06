@@ -21,6 +21,7 @@ jobs:
           php-version: '8.4'
           coverage: none
       - run: npm ci --ignore-scripts
+      - run: npm audit
       - run: npm run build
       - name: Verify artifacts
         run: |
@@ -71,15 +72,15 @@ jobs:
           cache: pip
           cache-dependency-path: bindings/python/requirements.txt
       - run: python -m pip install -r bindings/python/requirements.txt
-      - run: python bindings/python/test_homly_ssr.py
+      - run: cargo build --locked
+      - run: python bindings/python/test_homly_ssr.py --native target/debug/libhomly_ssr.so
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
           go-version-file: go.mod
-      - run: go test -timeout=2m -mod=readonly ./bindings/go/homlyssr
+      - run: go test -race -timeout=2m -mod=readonly ./...
       - run: cargo check --locked --target wasm32-unknown-unknown --features wasm
       - name: Test PHP FFI with the native library
         run: |
-          cargo build --locked
           (cd target/debug && sha256sum libhomly_ssr.so > SHA256SUMS)
           php -d ffi.enable=1 tests/render-ffi.test.php target/debug/libhomly_ssr.so
           php -d ffi.enable=0 tests/render-ffi.test.php target/debug/libhomly_ssr.so target/debug/SHA256SUMS disabled

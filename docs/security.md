@@ -16,13 +16,13 @@ Los bindings bloquean `on*`, `srcdoc`, esquemas ejecutables, referencias de red 
 
 ## CSP estricta
 
-Con `Homly.styleMode = null`, Homly usa `CSSStyleSheet` y `document.adoptedStyleSheets` cuando están disponibles. Sirve HTML, JS y CSS propios desde el mismo origen. Una política inicial para un sitio sin CDN puede ser:
+Homly comparte una hoja `CSSStyleSheet` por tag con `document.adoptedStyleSheets` cuando el navegador lo permite. Esta política cubre un sitio que sirve HTML, JS y CSS propios desde el mismo origen.
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ~~~
 
-Si usas un import map en línea, añade `nonce` en el HTML y su valor en `script-src`. Para el CDN autoriza su origen y conserva la integridad del módulo. Para navegadores sin hojas construibles, configura `Homly.styleNonce` antes de registrar los componentes y autoriza ese nonce en `style-src`. `styleMode = 'inline'` se conserva y usa un `<style>` por instancia con el mismo requisito de nonce. [Documentación de adoptedStyleSheets](https://developer.mozilla.org/en-US/docs/Web/API/Document/adoptedStyleSheets)
+Si usas un import map en línea, añade `nonce` en el HTML y su valor en `script-src`. Para el CDN autoriza su origen y conserva la integridad del módulo. En navegadores sin hojas construibles, Homly instala un `<style>` compartido por tag en el `<head>`. Si permites ese fallback bajo CSP, genera un nonce por respuesta, autorízalo en `style-src` y configura `Homly.styleNonce` antes de registrar componentes. [Documentación de adoptedStyleSheets](https://developer.mozilla.org/en-US/docs/Web/API/Document/adoptedStyleSheets)
 
 ## Límites del servidor
 

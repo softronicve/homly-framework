@@ -9,14 +9,14 @@ Guarda el ejemplo como `index.html` y sírvelo con `python -m http.server 8000`.
 <title>Contador</title>
 <link rel="modulepreload" crossorigin="anonymous"
       href="https://cdn.jsdelivr.net/gh/softronicve/homly-framework@v2.0.0/homly.min.js"
-      integrity="sha384-abLwTr7KD08UZquESSRxyrvsgBE9voVMEieCWIm4P4cgxCcNLUjEhP0nADR3Pab9">
+      integrity="sha384-TXQXn7E5eQx0JvmJOY6kyWpNmL+pill19ciaK90xyUIWIKcGxrLSLkvU18aL7M12">
 <script type="importmap">
 {
   "imports": {
     "homly": "https://cdn.jsdelivr.net/gh/softronicve/homly-framework@v2.0.0/homly.min.js"
   },
   "integrity": {
-    "https://cdn.jsdelivr.net/gh/softronicve/homly-framework@v2.0.0/homly.min.js": "sha384-abLwTr7KD08UZquESSRxyrvsgBE9voVMEieCWIm4P4cgxCcNLUjEhP0nADR3Pab9"
+    "https://cdn.jsdelivr.net/gh/softronicve/homly-framework@v2.0.0/homly.min.js": "sha384-TXQXn7E5eQx0JvmJOY6kyWpNmL+pill19ciaK90xyUIWIKcGxrLSLkvU18aL7M12"
   }
 }
 </script>

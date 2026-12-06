@@ -34,11 +34,19 @@ type RenderError struct {
 
 func (e *RenderError) Error() string { return e.Message }
 
-// Renderer compiles WASM once and creates an isolated instance for each Render.
+const (
+	maxConcurrentRenders = 32
+	maxIdleInstances     = 8
+	maxIdleMemoryBytes   = 8 << 20
+)
+
+// Renderer compiles WASM once. Concurrent calls each lease a separate instance.
 type Renderer struct {
 	mu       sync.RWMutex
 	runtime  wazero.Runtime
 	compiled wazero.CompiledModule
+	slots    chan struct{}
+	idle     chan api.Module
 }
 
 // New compiles the raw binary already verified by the application.
@@ -52,14 +60,17 @@ func New(ctx context.Context, wasm []byte) (*Renderer, error) {
 		_ = runtime.Close(context.WithoutCancel(ctx))
 		return nil, err
 	}
-	return &Renderer{runtime: runtime, compiled: compiled}, nil
+	return &Renderer{
+		runtime:  runtime,
+		compiled: compiled,
+		slots:    make(chan struct{}, maxConcurrentRenders),
+		idle:     make(chan api.Module, maxIdleInstances),
+	}, nil
 }
 
 // Render binds a JSON object to an HTML template. The state may be nil for an empty object.
 func (r *Renderer) Render(ctx context.Context, template string, state map[string]any, opts Options) (string, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if r.runtime == nil {
+	if r.slots == nil {
 		return "", errors.New("homly SSR renderer is closed")
 	}
 	if err := ctx.Err(); err != nil {
@@ -90,20 +101,56 @@ func (r *Renderer) Render(ctx context.Context, template string, state map[string
 		}
 	}
 
-	instance, err := r.runtime.InstantiateModule(ctx, r.compiled, wazero.NewModuleConfig().WithName(""))
+	select {
+	case r.slots <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-r.slots }()
+
+	// RLock only coordinates lifetime with Close. Every render uses its own memory.
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.runtime == nil {
+		return "", errors.New("homly SSR renderer is closed")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	instance, err := r.acquire(ctx)
 	if err != nil {
 		return "", err
 	}
 	cleanup := context.WithoutCancel(ctx)
-	defer instance.Close(cleanup)
+	reusable := false
+	defer func() {
+		if reusable && instance.Memory().Size() <= maxIdleMemoryBytes {
+			select {
+			case r.idle <- instance:
+				return
+			default:
+			}
+		}
+		_ = instance.Close(cleanup)
+	}()
 	html, err := call(ctx, cleanup, instance, inputs)
+	reusable = err == nil
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	return html, err
 }
 
-func call(ctx, cleanup context.Context, module api.Module, inputs [][]byte) (string, error) {
+func (r *Renderer) acquire(ctx context.Context) (api.Module, error) {
+	select {
+	case instance := <-r.idle:
+		return instance, nil
+	default:
+		return r.runtime.InstantiateModule(ctx, r.compiled, wazero.NewModuleConfig().WithName(""))
+	}
+}
+
+func call(ctx, cleanup context.Context, module api.Module, inputs [][]byte) (html string, err error) {
 	memory := module.Memory()
 	allocate := module.ExportedFunction("homly_ssr_alloc")
 	freeBuffer := module.ExportedFunction("homly_ssr_free_buffer")
@@ -113,6 +160,12 @@ func call(ctx, cleanup context.Context, module api.Module, inputs [][]byte) (str
 		return "", errors.New("expected a raw Homly SSR WebAssembly module")
 	}
 
+	release := func(function api.Function, args ...uint64) {
+		if _, freeErr := function.Call(cleanup, args...); freeErr != nil {
+			html = ""
+			err = errors.Join(err, fmt.Errorf("release WebAssembly allocation: %w", freeErr))
+		}
+	}
 	offsets := make([]uint64, 0, len(inputs))
 	for _, input := range inputs {
 		if uint64(len(input)) >= uint64(^uint32(0)) {
@@ -127,7 +180,7 @@ func call(ctx, cleanup context.Context, module api.Module, inputs [][]byte) (str
 			return "", errors.New("could not allocate WebAssembly input")
 		}
 		offset := result[0]
-		defer freeBuffer.Call(cleanup, offset, length)
+		defer release(freeBuffer, offset, length)
 		if !memory.Write(uint32(offset), input) || !memory.WriteByte(uint32(offset+length-1), 0) {
 			return "", errors.New("WebAssembly input is out of bounds")
 		}
@@ -140,7 +193,7 @@ func call(ctx, cleanup context.Context, module api.Module, inputs [][]byte) (str
 	if len(result) != 1 || result[0] == 0 || result[0] >= uint64(memory.Size()) {
 		return "", errors.New("Homly SSR returned an invalid response address")
 	}
-	defer freeString.Call(cleanup, result[0])
+	defer release(freeString, result[0])
 
 	// Read the current memory after render, which may have grown it.
 	offset := uint32(result[0])
@@ -180,6 +233,8 @@ func (r *Renderer) Close(ctx context.Context) error {
 	}
 	err := r.runtime.Close(ctx)
 	r.runtime = nil
+	r.compiled = nil
+	r.idle = nil
 	return err
 }
 
