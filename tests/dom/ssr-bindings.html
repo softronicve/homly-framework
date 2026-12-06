@@ -1,0 +1,55 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Homly SSR · atributos calificados e índice reactivo</title>
+<script type="module">
+  import { Homly } from '../../homly.js';
+  import { runChecks } from './_harness.js';
+
+  window.__homly_results = runChecks('ssr-bindings', (check) => {
+    const namespace = 'http://www.w3.org/1999/xlink';
+    for (const seeded of [false, true]) {
+      const mode = seeded ? 'SSR' : 'CSR';
+      const div = document.createElement('div');
+      div.innerHTML = '<svg><a data-bind-attr="xlink:href : url, title: label"'
+        + (seeded ? ' xlink:href="#start" title="a"' : '')
+        + '></a></svg>';
+      const link = div.querySelector('a');
+      const store = Homly.createStore({ url: '#start', label: 'a' });
+      const observer = new MutationObserver(() => {});
+      observer.observe(link, { attributes: true });
+      Homly.bindView(div, store);
+      check(mode + ' vincula un xlink:href en su namespace', link.getAttributeNS(namespace, 'href') === '#start');
+      check(mode + ' acepta espacios en pares de atributos', link.getAttribute('title') === 'a');
+      if (seeded) check('SSR conserva el atributo existente sin mutación', observer.takeRecords().length === 0);
+      store.state.url = 'mailto:hola@example.com';
+      check(mode + ' actualiza el vínculo', link.getAttributeNS(namespace, 'href') === 'mailto:hola@example.com');
+      store.state.url = 'ftp://example.com';
+      check(mode + ' borra el atributo calificado al bloquear la URL', !link.hasAttributeNS(namespace, 'href'));
+      store.state.url = '#next';
+      store.state.url = null;
+      check(mode + ' quita el vínculo cuando se borra la señal', !link.hasAttributeNS(namespace, 'href'));
+      observer.disconnect();
+    }
+
+    const list = document.createElement('div');
+    list.innerHTML = '<template data-for="items" data-key="id" data-index="pos"><p data-bind="pos"></p></template>'
+      + '<p data-bind="pos" data-homly-key="a">1</p><p data-bind="pos" data-homly-key="b">2</p>';
+    const [a, b] = list.querySelectorAll('[data-homly-key]');
+    const store = Homly.createStore({ items: [null, { id: 'a' }, { id: 'b', pos: 90 }] });
+    const observer = new MutationObserver(() => {});
+    observer.observe(list, { attributes: true, childList: true, subtree: true, characterData: true });
+    Homly.bindList(list, store);
+    check('SSR crea la señal de índice sin campo en el JSON', Homly.listItems.get(a)?.state.pos === 1);
+    check('SSR usa el índice y descarta el campo homónimo', Homly.listItems.get(b)?.state.pos === 2);
+    check('SSR adopta sin mutaciones iniciales', observer.takeRecords().length === 0);
+    store.state.items = [{ id: 'b' }, { id: 'a' }, { id: 'c' }];
+    const rows = [...list.querySelectorAll('p')];
+    check('la reconciliación mueve las filas adoptadas', rows[0] === b && rows[1] === a);
+    check('los índices se actualizan junto a la fila CSR nueva', rows.map((row) => row.textContent).join(',') === '0,1,2');
+    observer.disconnect();
+
+    store.state.items = [{ id: null }, { id: 0 }, { id: '0' }, { id: '' }, { id: '' }];
+    check('CSR conserva la primera identidad serializada y la clave vacía',
+      [...list.querySelectorAll('p')].map((row) => row.textContent).join(',') === '1,3');
+  });
+</script>

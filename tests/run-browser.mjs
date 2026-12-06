@@ -83,7 +83,7 @@ function serveStatic(root) {
       const headers = { 'content-type': MIME[path.extname(filePath)] || 'application/octet-stream' };
       // CSP-1: csp.html is served under a strict style-src, so it can assert the shared
       // adoptedStyleSheets mechanism (Homly._installSheet) needs no 'unsafe-inline'.
-      if (path.basename(filePath) === 'csp.html') headers['content-security-policy'] = "style-src 'self'";
+      if (path.basename(filePath) === 'csp.html') headers['content-security-policy'] = "style-src 'self' 'nonce-homly-test'";
       res.writeHead(200, headers);
       res.end(body);
     } catch (err) {

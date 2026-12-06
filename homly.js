@@ -51,16 +51,7 @@ export class Homly {
   /** User-facing strings the runtime shows; override to translate or reword. */
   static messages = { loadError: 'No se pudo cargar este contenido. Intenta recargar la página.' };
 
-  /**
-   * `'inline'` reverts the scoped-CSS injection to the pre-1.10 behaviour — one
-   * `<style data-homly-scope>` per component INSTANCE — for a site that can't yet
-   * serve `style-src 'self'`. Default (`null`): one shared stylesheet per component
-   * CLASS via `document.adoptedStyleSheets` (CSP-1) — see {@link Homly._installSheet}.
-   * @type {?'inline'}
-   */
-  static styleMode = null;
-
-  /** Nonce written on the fallback `<style>` tag (inline mode, or no adoptedStyleSheets). */
+  /** Nonce written on the fallback `<style>` tag when constructable stylesheets are unavailable. */
   static styleNonce = null;
 
   /** Component tags (or `'*'` for the shared base rules) whose stylesheet is already installed. */
@@ -470,7 +461,7 @@ export class Homly {
           // FIX CORE-21: `null` (a cleared field, an absent optional value) used to
           // render as the literal text "null" — `String(null) === 'null'` — instead of
           // blank. `undefined` already fell through to '' here; `null` now does too.
-          const newVal = val != null ? String(val) : '';
+          const newVal = val != null ? String(val).replaceAll('\0', '\ufffd') : '';
           if (el.textContent !== newVal) el.textContent = newVal;
         }, signal);
       }
@@ -489,7 +480,11 @@ export class Homly {
     // Several pairs in one attribute: "class:key, class2:key2" — same for data-bind-attr.
     all('[data-bind-class]').forEach(el => {
       for (const pair of el.getAttribute('data-bind-class').split(',')) {
-        const [className, key] = pair.trim().split(':');
+        const separator = pair.indexOf(':');
+        if (separator < 0) continue;
+        const className = pair.slice(0, separator).trim();
+        const key = pair.slice(separator + 1).trim();
+        if (!className || !key || /[\t\n\f\r ]/.test(className)) continue;
         const s = sig(key);
         if (s) {
           s.subscribe((val) => {
@@ -501,25 +496,38 @@ export class Homly {
 
     all('[data-bind-attr]').forEach(el => {
       for (const pair of el.getAttribute('data-bind-attr').split(',')) {
-        const [attr, key] = pair.trim().split(':');
+        const separator = pair.lastIndexOf(':');
+        if (separator < 0) continue;
+        const attr = pair.slice(0, separator).trim();
+        const key = pair.slice(separator + 1).trim();
+        if (!attr || !key) continue;
         const s = sig(key);
         if (s) {
+          const name = attr.toLowerCase();
+          const xlink = name === 'xlink:href' && el.namespaceURI !== 'http://www.w3.org/1999/xhtml'
+            ? 'http://www.w3.org/1999/xlink' : null;
+          const remove = () => xlink ? el.removeAttributeNS(xlink, 'href') : el.removeAttribute(attr);
           s.subscribe((val) => {
-            if (val === undefined || val === null || val === '') return el.removeAttribute(attr);
+            if (val === undefined || val === null || val === '') return remove();
             // FIX CORE-15a: a boolean follows normal HTML boolean-attribute semantics —
             // `false` removes it (`disabled="false"` is still disabled in HTML, since
             // presence is what counts) and `true` writes `''`. `aria-*` is the documented
             // exception: ARIA wants the literal string 'true'/'false', not presence.
-            const isAria = attr.startsWith('aria-');
-            if (val === false && !isAria) return el.removeAttribute(attr);
+            const isAria = name.startsWith('aria-');
+            if (val === false && !isAria) return remove();
             const toWrite = typeof val === 'boolean' ? (isAria ? String(val) : '') : val;
             // FIX BIND-1/CORE-16 (seguridad): bloquear los sinks clásicos de un script gadget
             // antes de escribir. Ver Homly._attrAllowed.
             if (!Homly._attrAllowed(attr, toWrite)) {
               if (Homly._level()) Homly._warn('[homly H401] data-bind-attr ' + attr + ': valor bloqueado — ' + String(toWrite).slice(0, 60));
-              return el.removeAttribute(attr);
+              return remove();
             }
-            el.setAttribute(attr, toWrite);
+            const value = String(toWrite).replaceAll('\0', '\ufffd');
+            if (xlink) {
+              if (el.getAttributeNS(xlink, 'href') !== value) el.setAttributeNS(xlink, 'xlink:href', value);
+            } else if (el.getAttribute(attr) !== value) {
+              el.setAttribute(attr, value);
+            }
           }, signal);
         }
       }
@@ -642,17 +650,29 @@ export class Homly {
       // `item` is kept as the very SAME reference from the initial array, so the first
       // (eager) run of the reconciliation below recognizes it via PERF-9 and never
       // touches these rows at all.
+      const createItemStore = (item, i) => Homly.createStore(indexName ? { ...item, [indexName]: i } : { ...item });
+      if (!tpl.content.firstElementChild) return;
+      const keyOf = (item) => {
+        if (item === null || typeof item !== 'object' || !Object.hasOwn(item, keyField)) return null;
+        const key = item[keyField];
+        return key == null ? null : String(key).replaceAll('\0', '\ufffd');
+      };
       const initialItems = arraySignal.get();
       if (Array.isArray(initialItems)) {
-        const byKey = new Map(initialItems.filter((it) => it != null).map((it) => [String(it[keyField]), it]));
+        const byKey = new Map();
+        initialItems.forEach((item, i) => {
+          const key = keyOf(item);
+          if (key !== null && !byKey.has(key)) byKey.set(key, { item, i });
+        });
         for (let n = tpl.nextElementSibling; n && n.hasAttribute('data-homly-key'); n = n.nextElementSibling) {
-          const item = byKey.get(n.getAttribute('data-homly-key'));
-          if (!item) continue;
-          const itemStore = Homly.createStore({ ...item });
+          const initial = byKey.get(n.getAttribute('data-homly-key'));
+          if (!initial) continue;
+          const { item, i } = initial;
+          const itemStore = createItemStore(item, i);
           Homly.bindView(n.parentNode, itemStore, undefined, n, store.signals);
           Homly.bindList(n, itemStore, undefined);
           Homly.listItems.set(n, itemStore);
-          const entry = { key: item[keyField], node: n, itemStore, item };
+          const entry = { key: keyOf(item), node: n, itemStore, item };
           rendered.set(entry.key, entry);
           order.push(entry);
         }
@@ -664,20 +684,20 @@ export class Homly {
         // FIX CORE-19a/LIST-1: warn once per duplicated key per pass, not once per repeat.
         const warnedDup = new Set();
         const h104 = (msg) => { if (Homly._level()) Homly._warn('[homly H104] data-for="' + arrayKey + '": ' + msg); };
-        const valid = [];   // [{ item, i }], en orden, sin null/sin key/duplicados
+        const valid = [];   // [{ item, i, k }], en orden y con identidad de hidratación única
         list.forEach((item, i) => {
           // FIX CORE-19a/LIST-1: a `null` in the array (a gap left by a filter, a
           // still-loading placeholder) used to throw reading `item[keyField]` off it and
           // abort the whole render. Skip it — and warn under HOM_DEBUG — instead.
           if (item == null) { h104('item ' + i + ' es null'); return; }
-          const k = item[keyField];
-          if (k === undefined || k === null) { h104('item ' + i + ' sin "' + keyField + '"'); return; }
+          const k = keyOf(item);
+          if (k === null) { h104('item ' + i + ' sin "' + keyField + '"'); return; }
           if (seen.has(k)) {
             if (!warnedDup.has(k)) { h104('clave "' + k + '" duplicada'); warnedDup.add(k); }
             return;
           }
           seen.add(k);
-          valid.push({ item, i });
+          valid.push({ item, i, k });
         });
 
         // FIX PERF-2/PERF-8: the rows that are leaving go FIRST — otherwise every row
@@ -694,8 +714,7 @@ export class Homly {
         const endRef = order.length ? order[order.length - 1].node.nextSibling : tpl.nextSibling;
 
         const pos = new Map(order.map((e, i) => [e, i]));
-        const next = valid.map(({ item, i }) => {
-          const k = item[keyField];
+        const next = valid.map(({ item, i, k }) => {
           let entry = rendered.get(k);
           if (entry) {
             // FIX PERF-9: the same object reference has nothing new to copy — this is
@@ -713,7 +732,7 @@ export class Homly {
             }
             if (indexName) entry.itemStore.state[indexName] = i;
           } else {
-            const itemStore = Homly.createStore(indexName ? { ...item, [indexName]: i } : { ...item });
+            const itemStore = createItemStore(item, i);
             // Bind through a throwaway wrapper so the item's ROOT element directives
             // count too: bindView scans descendants, so a directive on the root node
             // (e.g. data-bind-attr on the <article>) would be skipped if we bound the
@@ -1002,7 +1021,7 @@ export class Homly {
     if (!Homly._URL_ATTRS.has(name)) return true;
 
     const raw = String(val ?? '');
-    if (/[\x00-\x1f\x7f]/.test(raw)) return false;
+    if (/[\x00-\x1f\x7f\\]/.test(raw)) return false;
     const str = raw.trim();
     if (!str || str.startsWith('//')) return false;
 
@@ -1014,7 +1033,7 @@ export class Homly {
 
     const scheme = str.slice(0, str.indexOf(':')).toLowerCase();
     if (scheme === 'https' || scheme === 'http') {
-      if (!/^https?:\/\//i.test(str)) return false;
+      if (!/^https?:\/\/[^/?#]/i.test(str)) return false;
       try {
         const parsed = new URL(str);
         if (!parsed.hostname) return false;
@@ -1063,7 +1082,7 @@ export class Homly {
     document.head.appendChild(el);
   }
 
-  /** Install the page-wide `[hidden]`/error rules exactly once (any styleMode). */
+  /** Install the page-wide `[hidden]`/error rules exactly once. */
   static _ensureBaseStyle() {
     if (Homly._stylesInstalled.has('*')) return;
     Homly._stylesInstalled.add('*');
@@ -1347,20 +1366,14 @@ export class HomlyComponent extends HTMLElement {
     const resolve = (path) => (this.basePath ? new URL(path, this.basePath).href : path);
 
     // Smart hydration: only fetch the HTML if the element is empty; if it already
-    // has content (pre-render / SSR), leave it untouched. The scoped CSS is added
-    // unless the content already shipped its own <style data-homly-scope>.
+    // has content (pre-render / SSR), leave it untouched.
     // FIX SSR-1(e): `data-homly-ssr` overrides the `children.length` heuristic — the
     // server is stating it directly, so a host that ends up empty for some other reason
     // (a filtered-out list, a conditionally-empty template) is still never refetched.
     const needsTemplate = !this.hasAttribute('data-homly-ssr')
       && this.children.length === 0 && (this.templateUrl || this.template);
-    // FIX CSP-1/PERF-11: the default ('shared') mode installs ONE stylesheet per
-    // component CLASS (see `Homly._installSheet`, below) — a tag already installed
-    // needs no fetch/build at all, regardless of how many instances mount. `styleMode
-    // = 'inline'` opts back into 1.9's one-`<style>`-per-INSTANCE behaviour.
-    const needsStyle = Homly.styleMode === 'inline'
-      ? !this.querySelector(':scope > style[data-homly-scope]') && (this.styleUrl || this.styles)
-      : !Homly._stylesInstalled.has(this.localName) && (this.styleUrl || this.styles);
+    // Instances of the same component tag share its scoped stylesheet.
+    const needsStyle = !Homly._stylesInstalled.has(this.localName) && (this.styleUrl || this.styles);
 
     // Fetch HTML and CSS up front (in parallel) so we can apply both in a single
     // synchronous step. If we set innerHTML and then `await` the stylesheet, the
@@ -1376,27 +1389,19 @@ export class HomlyComponent extends HTMLElement {
     // desconectado, y quedarían timers/suscripciones vivos para siempre.
     if (signal.aborted || !this.isConnected) return;
 
-    // innerHTML replaces children, so set it first and then prepend the <style>.
     if (needsTemplate) {
       this.innerHTML = this.templateUrl ? tplText : this.template();
     }
-    if (needsStyle) {
+    // Another instance may have installed the tag's stylesheet during the fetch.
+    if (needsStyle && !Homly._stylesInstalled.has(this.localName)) {
       const cssText = this.styleUrl ? cssFile : this.styles;
       if (cssText) {
         // FIX ROUTER-8: sin soporte de @scope (CSSScopeRule ausente), envolver con el tag
         // como selector (CSS nesting, más compatible) en vez de dejar el CSS sin escopar.
         const supportsScope = typeof CSSScopeRule !== 'undefined';
-        if (Homly.styleMode === 'inline') {
-          const styleBlock = document.createElement('style');
-          styleBlock.setAttribute('data-homly-scope', '');
-          if (Homly.styleNonce) styleBlock.nonce = Homly.styleNonce;
-          styleBlock.textContent = supportsScope ? `@scope {\n${cssText}\n}` : `${this.localName} {\n${cssText}\n}`;
-          this.prepend(styleBlock);
-        } else {
-          Homly._stylesInstalled.add(this.localName);
-          Homly._installSheet(this.localName,
-            supportsScope ? `@scope (${this.localName}) {\n${cssText}\n}` : `${this.localName} {\n${cssText}\n}`);
-        }
+        Homly._stylesInstalled.add(this.localName);
+        Homly._installSheet(this.localName,
+          supportsScope ? `@scope (${this.localName}) {\n${cssText}\n}` : `${this.localName} {\n${cssText}\n}`);
       }
     }
     Homly._ensureBaseStyle();

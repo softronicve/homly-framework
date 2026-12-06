@@ -1,6 +1,6 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>homly — estilos: hoja compartida por tag (CSP-1), opt-out inline, @scope fallback (#9)</title>
+<title>homly — estilos: hoja compartida por tag y fallback sin @scope</title>
 <p>Ver la consola / <code>npm run test:browser</code>. Esta página corre sola.</p>
 <div id="stage"></div>
 
@@ -22,22 +22,16 @@
       }
       customElements.define('shared-card', SharedCard);
 
+      const sheetsBeforeMount = document.adoptedStyleSheets.length;
       const a = document.createElement('shared-card');
-      stage.append(a);
-      await tick();
-      // Contamos DESPUÉS de la 1ª instancia (que también instala la hoja base
-      // [data-if][hidden] una única vez): lo que importa es que la 2ª NO sume nada.
-      const afterFirst = document.adoptedStyleSheets.length;
-
       const b = document.createElement('shared-card');
-      stage.append(b);
+      stage.append(a, b);
       await tick();
-
-      check('no hay ningún <style> DENTRO del componente (default: shared, no inline)',
+      check('el componente usa la hoja del documento',
         a.querySelector('style[data-homly-scope]') == null);
       check('el estilo igual se aplica', getComputedStyle(a.querySelector('#txt')).color === 'rgb(10, 20, 30)');
-      check('la 2ª instancia de la MISMA clase no suma una hoja nueva (una por tag, no por instancia)',
-        document.adoptedStyleSheets.length === afterFirst);
+      check('el montaje simultáneo suma solo la hoja del tag y la hoja base',
+        document.adoptedStyleSheets.length === sheetsBeforeMount + 2);
       check('...pero también se ve estilada (comparte la hoja de la 1ª)',
         getComputedStyle(b.querySelector('#txt')).color === 'rgb(10, 20, 30)');
     }
@@ -82,60 +76,27 @@
       Homly.messages = { ...Homly.messages, loadError: original };
     }
 
-    // ============================================================================
-    // Opt-out: Homly.styleMode = 'inline' vuelve al <style> por INSTANCIA de 1.9.
-    // ============================================================================
-    Homly.styleMode = 'inline';
+    // Simula un navegador sin @scope. La hoja compartida conserva el alcance del tag.
+    const scopeRule = Object.getOwnPropertyDescriptor(globalThis, 'CSSScopeRule');
+    delete globalThis.CSSScopeRule;
     try {
-      // Con soporte de @scope (el caso normal): se usa @scope como hasta ahora.
-      {
-        class ScopedNormal extends HomlyComponent {
-          get styles() { return 'p { color: rgb(0, 128, 0); }'; }
-          get template() { return () => '<p id="txt">hola</p>'; }
-        }
-        customElements.define('styles-normal', ScopedNormal);
-        const el = document.createElement('styles-normal');
-        stage.appendChild(el);
-        await tick();
-
-        const styleTag = el.querySelector('style[data-homly-scope]');
-        const hasScopeSupport = typeof CSSScopeRule !== 'undefined';
-        check('styleMode inline: con soporte de @scope, se sigue usando @scope',
-          !hasScopeSupport || styleTag.textContent.includes('@scope'));
-        if (hasScopeSupport) {
-          check('y el estilo se aplica', getComputedStyle(el.querySelector('#txt')).color === 'rgb(0, 128, 0)');
-        }
+      class ScopedFallback extends HomlyComponent {
+        get styles() { return 'p { color: rgb(255, 0, 0); }'; }
+        get template() { return () => '<p>hola</p>'; }
       }
+      customElements.define('styles-fallback', ScopedFallback);
+      const el = stage.appendChild(document.createElement('styles-fallback'));
+      const outside = stage.appendChild(document.createElement('p'));
+      await tick();
 
-      // FIX ROUTER-8: sin CSSScopeRule (navegador sin soporte de @scope), envolver en
-      // `tag { … }` (selector nesting) en vez de dejar el CSS sin escopar / roto.
-      {
-        const hadOwn = Object.prototype.hasOwnProperty.call(globalThis, 'CSSScopeRule');
-        const original = globalThis.CSSScopeRule;
-        delete globalThis.CSSScopeRule;   // simula un navegador sin soporte de @scope
-
-        try {
-          class ScopedFallback extends HomlyComponent {
-            get styles() { return 'p { color: rgb(255, 0, 0); }'; }
-            get template() { return () => '<p id="txt">hola</p>'; }
-          }
-          customElements.define('styles-fallback', ScopedFallback);
-          const el = document.createElement('styles-fallback');
-          stage.appendChild(el);
-          await tick();
-
-          const styleTag = el.querySelector('style[data-homly-scope]');
-          check('sin CSSScopeRule, envuelve el CSS en el tag como selector (nesting)',
-            styleTag.textContent.includes('styles-fallback {'));
-          check('y NO usa @scope si no hay soporte', !styleTag.textContent.includes('@scope'));
-          check('el estilo igual se aplica con el fallback',
-            getComputedStyle(el.querySelector('#txt')).color === 'rgb(255, 0, 0)');
-        } finally {
-          if (hadOwn) globalThis.CSSScopeRule = original;
-        }
-      }
+      const sheet = document.adoptedStyleSheets.at(-1);
+      check('sin CSSScopeRule, el selector de la hoja es el tag',
+        sheet.cssRules[0].selectorText === 'styles-fallback');
+      check('el estilo solo se aplica dentro del tag',
+        getComputedStyle(el.querySelector('p')).color === 'rgb(255, 0, 0)'
+        && getComputedStyle(outside).color !== 'rgb(255, 0, 0)');
     } finally {
-      Homly.styleMode = null;
+      if (scopeRule) Object.defineProperty(globalThis, 'CSSScopeRule', scopeRule);
     }
   });
 </script>

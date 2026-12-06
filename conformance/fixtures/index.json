@@ -36,6 +36,10 @@
         "mode": "template"
     },
     {
+        "name": "attr-qualified-xlink",
+        "mode": "template"
+    },
+    {
         "name": "attr-relative-url",
         "mode": "template"
     },
@@ -97,6 +101,10 @@
     },
     {
         "name": "for-nested",
+        "mode": "template"
+    },
+    {
+        "name": "for-reactive-index",
         "mode": "template"
     },
     {

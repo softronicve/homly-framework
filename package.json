@@ -1,23 +1,35 @@
 {
   "name": "homly-framework",
-  "version": "1.11.0",
+  "version": "2.0.0",
   "description": "Micro-framework de Web Components con reactividad por señales. Vanilla JS sin dependencias de runtime.",
   "type": "module",
   "main": "homly.js",
-  "exports": "./homly.js",
+  "exports": {
+    ".": {
+      "types": "./homly.d.ts",
+      "default": "./homly.js"
+    },
+    "./ssr": {
+      "types": "./bindings/js/index.d.mts",
+      "default": "./bindings/js/index.mjs"
+    }
+  },
   "files": [
     "homly.js",
-    "homly.min.js"
+    "homly.min.js",
+    "homly.d.ts",
+    "bindings/js/"
   ],
   "license": "MIT",
   "scripts": {
     "build": "esbuild homly.js --minify --format=esm --legal-comments=inline --outfile=homly.min.js",
     "verify:vendor": "node scripts/verify-vendor.mjs",
-    "test": "node tests/route-match.test.js && node tests/resource.test.js && node tests/query.test.js && node tests/list-item.test.js && node tests/load-template.test.js && node tests/debug-mode.test.js && node tests/store.test.js && node tests/errors.test.js && node tests/url-security.test.js",
+    "test": "node tests/route-match.test.js && node tests/resource.test.js && node tests/query.test.js && node tests/list-item.test.js && node tests/load-template.test.js && node tests/debug-mode.test.js && node tests/store.test.js && node tests/errors.test.js && node tests/url-security.test.js && npm run verify:api",
     "test:browser": "node tests/run-browser.mjs",
     "test:php": "php tests/render.test.php && php conformance/run.php",
     "test:all": "npm test && npm run test:browser && npm run test:php",
-    "size": "esbuild homly.js --minify --format=esm --legal-comments=inline | gzip -9 | wc -c"
+    "size": "node scripts/size.mjs",
+    "verify:api": "node scripts/verify-api.mjs"
   },
   "repository": {
     "type": "git",
@@ -32,6 +44,8 @@
   ],
   "devDependencies": {
     "esbuild": "0.28.2",
-    "puppeteer-core": "^25.12.0"
-  }
+    "puppeteer-core": "^26.0.0",
+    "typescript": "5.9.3"
+  },
+  "types": "./homly.d.ts"
 }

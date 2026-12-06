@@ -4,229 +4,336 @@ declare(strict_types=1);
 
 namespace Homly;
 
-/**
- * Server-side counterpart of homly.js's `data-*` directives — the SSR half of the
- * protocol in homly.js (Homly.initial / bindList adoption). No dependencies: PHP 8.4's
- * `Dom\HTMLDocument` only, no build step, no Node.
- *
- * Fills `data-bind` (text), `data-if` (the `hidden` attribute), `data-bind-attr` and
- * `data-bind-class` (one or several `attr:key`/`class:key` pairs, comma-separated,
- * exactly like the client), and `data-for` (each row gets `data-homly-key` so
- * `Homly.bindList` adopts it instead of re-rendering it). `data-model` is left alone —
- * it is a two-way binding, nothing to pre-render.
- *
- * Only these two calls are public API; everything else is an implementation detail.
- */
+/** A renderer refused an input or expansion limit. */
+final class LimitExceeded extends \RuntimeException
+{
+    public function __construct(public readonly string $limit, string $message, ?\Throwable $previous = null)
+    {
+        parent::__construct($message, previous: $previous);
+    }
+}
+
+/** PHP 8.4 renderer for the Homly hydration protocol. */
 final class Render
 {
-    /** Attributes whose value is a URL — same allowlist as `Homly._URL_ATTRS` in homly.js. */
-    private const URL_ATTRS = ['href', 'src', 'action', 'formaction', 'poster', 'xlink:href'];
+    public const MAX_TEMPLATE_BYTES = 256 * 1024;
 
-    /** Navigation URL attributes that accept `mailto:` and `tel:` — same as `Homly._HREF_ATTRS`. */
+    private const MAX_STATE_BYTES = 1024 * 1024;
+    private const MAX_DEPTH = 64;
+    private const MAX_LOOP_ITEMS = 10000;
+    private const MAX_RENDERED_BYTES = 8 * 1024 * 1024;
+    private const MAX_RENDERED_NODES = 100000;
     private const HREF_ATTRS = ['href', 'xlink:href'];
-
-    /** Media URL attributes that accept safe raster `data:image/*` — same as `Homly._SRC_ATTRS`. */
     private const SRC_ATTRS = ['src', 'poster'];
-
-    /** Safe raster `data:image/` regex — same as `Homly._SAFE_DATA_IMAGE`. */
+    private const FORM_ATTRS = ['action', 'formaction'];
     private const SAFE_DATA_IMAGE = '#^data:image/(?:png|jpe?g|gif|webp|avif|bmp|x-icon);#i';
+    private const RAW_TEXT = ['script', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext'];
 
-    /**
-     * Render $html (a component's inner markup — the same string that would otherwise
-     * be its `templateUrl`/`template()` body) against $state, and prepend the
-     * `<script type="application/json" data-homly-state>` seed island that
-     * `Homly.initial(host, defaults)` reads on the client, so hydration adopts this
-     * exact output with zero refetch and zero mismatch.
-     *
-     * @param string $html Inner markup of the component (no host tag around it).
-     * @param array<string, mixed> $state Values for the directives above; the same
-     *   shape as the component's initial store state.
-     * @param bool $seed Whether to prepend the state island (default true — set it to
-     *   false when an ancestor already seeds the store, same as {@see fragment()}).
-     * @return string The rendered inner markup, ready to place inside the host tag.
-     */
+    /** Render the component's inner HTML and optionally prepend its hydration seed. */
     public static function template(string $html, array $state, bool $seed = true): string
     {
-        $doc = self::parse($html);
-        $root = $doc->getElementById('homly-root');
-        self::bind($root, $state, $doc);
+        self::checkLimit('max_template_bytes', strlen($html), self::MAX_TEMPLATE_BYTES);
+        $json = self::encodeState($state);
+        $doc = \Dom\HTMLDocument::createEmpty();
+        $root = $doc->createElement('div');
+        $root->innerHTML = $html;
+        $scope = (array) json_decode($json, false, self::MAX_DEPTH + 1, JSON_THROW_ON_ERROR);
+        $budget = ['items' => 0, 'bytes' => strlen($html), 'nodes' => 0];
+        self::bind($root, $scope, [], $doc, $budget, 0);
 
+        $out = $root->innerHTML;
         if ($seed) {
-            $script = $doc->createElement('script');
-            $script->setAttribute('type', 'application/json');
-            $script->setAttribute('data-homly-state', '');
-            $script->textContent = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP);
-            $root->prepend($script);
+            $seedJson = json_encode($scope === [] ? [] : (object) $scope, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_THROW_ON_ERROR);
+            $out = '<script type="application/json" data-homly-state="">'.$seedJson.'</script>'.$out;
         }
+        self::checkLimit('max_rendered_bytes', strlen($out), self::MAX_RENDERED_BYTES);
 
-        return $root->innerHTML;
+        return $out;
     }
 
-    /**
-     * Same rendering as {@see template()}, without the state island — for a piece
-     * embedded inside a page or a larger component whose own seed already covers it
-     * (e.g. a list of cards rendered into a region of an already-seeded page).
-     *
-     * @param string $html Inner markup to render.
-     * @param array<string, mixed> $state Values for the directives.
-     */
     public static function fragment(string $html, array $state): string
     {
         return self::template($html, $state, seed: false);
     }
 
-    /** Parse $html inside a throwaway wrapper so it can be queried/mutated as a fragment. */
-    private static function parse(string $html): \Dom\HTMLDocument
+    /** @internal Shared JSON transport for the PHP FFI adapter. */
+    public static function encodeState(array $state): string
     {
-        return \Dom\HTMLDocument::createFromString(
-            '<!doctype html><body><div id="homly-root">' . $html . '</div></body>',
-            LIBXML_NOERROR,
-        );
+        try {
+            $json = json_encode((object) $state, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES, self::MAX_DEPTH);
+        } catch (\JsonException $error) {
+            if ($error->getCode() === JSON_ERROR_DEPTH) {
+                throw new LimitExceeded('max_nesting_depth', 'render limit exceeded: max_nesting_depth ('.self::MAX_DEPTH.')', previous: $error);
+            }
+            throw $error;
+        }
+        self::checkLimit('max_state_bytes', strlen($json), self::MAX_STATE_BYTES);
+
+        return $json;
     }
 
-    /**
-     * Bind every directive under $scope against $state. Order matters: scalars first
-     * (data-bind/data-if/data-bind-attr/data-bind-class) — the rows a data-for is about
-     * to create don't exist yet, so a row-only key never gets confused with an outer one
-     * of the same name — then lists, each row bound recursively against its OWN item
-     * (never the outer $state), same as the client's per-row store.
-     *
-     * A `<template>`'s content lives in its own fragment: `querySelectorAll` here never
-     * reaches inside one, exactly like in a browser — so a row-only `data-bind` is only
-     * ever touched once, when its row is built below.
-     */
-    private static function bind(\Dom\Element $scope, array $state, \Dom\HTMLDocument $doc): void
+    private static function bind(\Dom\Element $root, array $own, array $parent, \Dom\HTMLDocument $doc, array &$budget, int $depth): void
     {
-        foreach ($scope->querySelectorAll('[data-bind]') as $el) {
-            $key = $el->getAttribute('data-bind');
-            if (array_key_exists($key, $state)) $el->textContent = self::text($state[$key]);
-        }
+        $state = $own + $parent;
+        $pending = [];
+        self::pushChildren($root, $depth + 1, $pending);
+        $lists = [];
+        while ($pending !== []) {
+            [$node, $level] = array_pop($pending);
+            self::checkLimit('max_nesting_depth', $level, self::MAX_DEPTH);
+            self::charge($budget, 1 + $node->attributes->length, 0);
+            $name = $node->localName;
+            if ($node->hasAttribute('data-homly-ssr') && str_contains($name, '-')) continue;
+            self::bindElement($node, $state, $budget);
 
-        foreach ($scope->querySelectorAll('[data-if]') as $el) {
-            $key = $el->getAttribute('data-if');
-            if (!array_key_exists($key, $state)) continue;
-            if ($state[$key]) $el->removeAttribute('hidden');
-            else $el->setAttribute('hidden', '');
-        }
-
-        foreach ($scope->querySelectorAll('[data-bind-class]') as $el) {
-            foreach (self::pairs($el->getAttribute('data-bind-class')) as [$class, $key]) {
-                if (array_key_exists($key, $state) && $state[$key]) $el->classList->add($class);
+            if ($name === 'template') {
+                if ($node->hasAttribute('data-for')) $lists[] = [$node, $level];
+            } elseif (!in_array($name, self::RAW_TEXT, true)) {
+                self::pushChildren($node, $level + 1, $pending);
             }
         }
 
-        foreach ($scope->querySelectorAll('[data-bind-attr]') as $el) {
-            foreach (self::pairs($el->getAttribute('data-bind-attr')) as [$attr, $key]) {
-                if (array_key_exists($key, $state)) self::applyAttr($el, $attr, $state[$key]);
-            }
-        }
-
-        // iterator_to_array: cada fila crea nodos nuevos entre medio (después del
-        // <template>), y no queremos que una lista live NodeList se reevalúe a mitad
-        // de camino — se congela el conjunto de <template> antes de insertar nada.
-        foreach (iterator_to_array($scope->querySelectorAll('template[data-for]')) as $tpl) {
-            $arrayKey = $tpl->getAttribute('data-for');
-            $keyField = $tpl->getAttribute('data-key');
-            if ($keyField === null || $keyField === '') {
-                throw new \InvalidArgumentException("data-for=\"$arrayKey\" requiere data-key");
-            }
-            $ref = $tpl;
-            foreach (($state[$arrayKey] ?? []) as $item) {
-                if (!is_array($item) || !array_key_exists($keyField, $item)) continue;
-                // En PHP 8.4 el contenido del <template> se expone por innerHTML —
-                // clonarlo así en un <div> descartable evita tocar el <template> mismo,
-                // que debe seguir en el documento (el cliente lo necesita para las filas
-                // que agregue después).
-                $wrap = $doc->createElement('div');
-                $wrap->innerHTML = $tpl->innerHTML;
-                // FIX CORE-13b/P5: the row sees the parent's keys too, same as the client
-                // (Homly.bindView's `fallback`) — $item's own keys win over $state's.
-                self::bind($wrap, $item + $state, $doc);
-                $node = $wrap->firstElementChild;
-                if ($node === null) continue;
-                $node->setAttribute('data-homly-key', self::text($item[$keyField]));
-                $ref->after($node);
-                $ref = $node;
-            }
+        foreach ($lists as [$template, $level]) {
+            self::bindList($template, $own, $doc, $budget, $level);
         }
     }
 
-    /** Split "a:b, c:d" into [['a','b'], ['c','d']] — one or several pairs, comma-separated. */
-    private static function pairs(string $spec): array
+    private static function pushChildren(\Dom\Element $node, int $depth, array &$pending): void
     {
-        return array_map(
-            fn($pair) => array_map('trim', explode(':', $pair, 2)),
-            explode(',', $spec),
-        );
+        for ($child = $node->lastElementChild; $child !== null; $child = $child->previousElementSibling) {
+            $pending[] = [$child, $depth];
+        }
     }
 
-    /**
-     * Same semantics as the client's data-bind-attr: null/'' never write the attribute
-     * (there is nothing to "remove" on a fresh render); `false` is absent (except
-     * `aria-*`, which gets the literal string); `true` writes `''`; everything else
-     * goes through the same URL allowlist as {@see \Homly\Render} runs no script.
-     */
-    private static function applyAttr(\Dom\Element $el, string $attr, mixed $val): void
+    private static function bindElement(\Dom\Element $node, array $state, array &$budget): void
     {
-        if ($val === null || $val === '') return;
-        $isAria = str_starts_with($attr, 'aria-');
-        if ($val === false && !$isAria) return;
-        $text = is_bool($val) ? ($isAria ? self::text($val) : '') : self::text($val);
-        if (!self::attrAllowed($attr, $text)) return;
-        $el->setAttribute($attr, $text);
+        $key = $node->getAttribute('data-bind');
+        if ($key !== null && array_key_exists($key, $state)) {
+            if (in_array($node->localName, self::RAW_TEXT, true)) {
+                throw new \InvalidArgumentException("data-bind is unsafe on <{$node->localName}>");
+            }
+            $value = self::htmlValue(self::text($state[$key]));
+            self::charge($budget, 1, strlen($value));
+            $node->textContent = $value;
+        }
+
+        $key = $node->getAttribute('data-if');
+        if ($key !== null && array_key_exists($key, $state)) {
+            if (self::truthy($state[$key])) $node->removeAttribute('hidden');
+            else {
+                self::charge($budget, 1, strlen('hidden'));
+                $node->setAttribute('hidden', '');
+            }
+        }
+
+        $classes = $node->getAttribute('data-bind-class');
+        if ($classes !== null) {
+            $original = $node->getAttribute('class') ?? '';
+            $tokens = preg_split('/[\x09\x0a\x0c\x0d\x20]+/', $original, flags: PREG_SPLIT_NO_EMPTY);
+            $changed = false;
+            foreach (self::pairs($classes) as [$class, $key]) {
+                if (!array_key_exists($key, $state) || preg_match('/[\x09\x0a\x0c\x0d\x20]/', $class)) continue;
+                $present = in_array($class, $tokens, true);
+                if ($present === self::truthy($state[$key])) continue;
+                if ($present) $tokens = array_values(array_filter($tokens, static fn ($token) => $token !== $class));
+                else $tokens[] = $class;
+                $changed = true;
+            }
+            if ($changed) {
+                $class = implode(' ', $tokens);
+                self::charge($budget, 1, strlen($class));
+                $node->setAttribute('class', $class);
+            }
+        }
+
+        $attrs = $node->getAttribute('data-bind-attr');
+        if ($attrs !== null) {
+            foreach (self::pairs($attrs, attributes: true) as [$attr, $key]) {
+                if (array_key_exists($key, $state)) self::applyAttr($node, $attr, $state[$key], $budget);
+            }
+        }
     }
 
-    /** Same context-aware allowlist as `Homly._attrAllowed` in homly.js — see its doc comment there. */
-    private static function attrAllowed(string $attr, string $val): bool
+    private static function bindList(\Dom\Element $template, array $own, \Dom\HTMLDocument $doc, array &$budget, int $level): void
     {
+        $arrayKey = $template->getAttribute('data-for');
+        $keyField = $template->getAttribute('data-key');
+        if ($keyField === null || $keyField === '') {
+            throw new \InvalidArgumentException("data-for=\"$arrayKey\" requiere data-key");
+        }
+        $items = $own[$arrayKey] ?? null;
+        if (!is_array($items) || $items === []) return;
+        $budget['items'] += count($items);
+        self::checkLimit('max_loop_items', $budget['items'], self::MAX_LOOP_ITEMS);
+
+        $markup = $template->innerHTML;
+        preg_match('/\A(?:\s|<!--.*?-->)*<([a-z]+)\b/is', $markup, $match);
+        // HTML5 fragment parsing needs a table context for table row roots.
+        $context = match (strtolower($match[1] ?? '')) {
+            'tr' => 'tbody',
+            'td', 'th' => 'tr',
+            'caption', 'colgroup', 'tbody', 'thead', 'tfoot' => 'table',
+            'col' => 'colgroup',
+            default => 'div',
+        };
+        $source = $doc->createElement($context);
+        self::charge($budget, 4, strlen($markup));
+        $source->innerHTML = $markup;
+        $prototype = $source->firstElementChild;
+        if ($prototype === null) return;
+        $wrapper = $doc->createElement($context);
+        $rowMarkup = $doc->saveHtml($prototype);
+        $rowBytes = strlen($rowMarkup);
+        $indexName = $template->getAttribute('data-index');
+        $seen = [];
+        $anchor = $template;
+        foreach ($items as $index => $item) {
+            if (!is_array($item) && !($item instanceof \stdClass)) continue;
+            $row = (array) $item;
+            if (!isset($row[$keyField])) continue;
+            $key = self::htmlValue(self::text($row[$keyField]));
+            self::charge($budget, 0, strlen($key));
+            if (isset($seen[$key])) continue;
+            $seen[$key] = true;
+
+            self::charge($budget, 1, $rowBytes + strlen($key) + strlen('data-homly-key'));
+            $wrapper->innerHTML = $rowMarkup;
+            $node = $wrapper->firstElementChild;
+            if ($indexName !== null && $indexName !== '') $row[$indexName] = $index;
+            self::bind($wrapper, $row, $own, $doc, $budget, $level);
+            $node->setAttribute('data-homly-key', $key);
+            $anchor->after($node);
+            $anchor = $node;
+            $wrapper->replaceChildren();
+        }
+    }
+
+    private static function pairs(string $spec, bool $attributes = false): iterable
+    {
+        foreach (explode(',', $spec) as $pair) {
+            $separator = $attributes ? strrpos($pair, ':') : strpos($pair, ':');
+            if ($separator === false) continue;
+            $name = self::trim($pair, 0, $separator);
+            $key = self::trim($pair, $separator + 1);
+            if ($name !== '' && $key !== '') yield [$name, $key];
+        }
+    }
+
+    private static function applyAttr(\Dom\Element $el, string $attr, mixed $val, array &$budget): void
+    {
+        if (preg_match('~[\p{Cc}\p{Z}\s"\'<>/=\x60]~u', $attr)) return;
         $name = strtolower($attr);
-        if (preg_match('/^on/i', $name) === 1 || $name === 'srcdoc') return false;
-        if (!in_array($name, self::URL_ATTRS, true)) return true;
+        $xlink = $name === 'xlink:href' && $el->namespaceURI !== 'http://www.w3.org/1999/xhtml'
+            ? 'http://www.w3.org/1999/xlink' : null;
+        $isAria = str_starts_with($name, 'aria-');
+        $omitted = $val === null || $val === '' || ($val === false && !$isAria);
+        $text = $omitted || (is_bool($val) && !$isAria) ? '' : self::text($val);
+        if ($omitted || !self::attrAllowed($name, $text)) {
+            if ($xlink !== null) $el->removeAttributeNS($xlink, 'href');
+            else $el->removeAttribute($attr);
+            return;
+        }
 
-        if (preg_match('/[\x00-\x1f\x7f]/', $val) === 1) return false;
-        $str = trim($val);
+        $text = self::htmlValue($text);
+        self::charge($budget, 1, strlen($attr) + strlen($text));
+        if ($xlink !== null) $el->setAttributeNS($xlink, 'xlink:href', $text);
+        else $el->setAttribute($attr, $text);
+    }
+
+    private static function attrAllowed(string $name, string $val): bool
+    {
+        if (str_starts_with($name, 'on') || $name === 'srcdoc') return false;
+        if (!in_array($name, [...self::HREF_ATTRS, ...self::SRC_ATTRS, ...self::FORM_ATTRS], true)) return true;
+        if (str_contains($val, '\\') || preg_match('/[\x00-\x1f\x7f]/', $val)) return false;
+        $str = self::trim($val);
         if ($str === '' || str_starts_with($str, '//')) return false;
+        if (in_array($name, self::SRC_ATTRS, true) && preg_match(self::SAFE_DATA_IMAGE, $str)) return true;
 
-        if (in_array($name, self::SRC_ATTRS, true) && preg_match(self::SAFE_DATA_IMAGE, $str) === 1) return true;
-
-        if (preg_match('/^([a-z][a-z0-9+.-]*):/i', $str, $m) !== 1) {
-            return preg_match('#^[^/?\#]*:#', $str) !== 1;
+        if (!preg_match('/^([a-z][a-z0-9+.-]*):/i', $str, $scheme)) {
+            return !preg_match('#^[^/?\#]*:#', $str);
         }
-
-        $scheme = strtolower($m[1]);
+        $scheme = strtolower($scheme[1]);
         if ($scheme === 'https' || $scheme === 'http') {
-            if (preg_match('#^https?://#i', $str) !== 1) return false;
+            if (!preg_match('#^https?://[^/?\#]+#i', $str)) return false;
             $parts = parse_url($str);
-            $host = is_array($parts) ? strtolower((string) ($parts['host'] ?? '')) : '';
-            if ($host === '') return false;
+            $host = is_array($parts) ? strtolower(rawurldecode($parts['host'] ?? '')) : '';
+            if ($host === '' || preg_match('~[\x00-\x20\x7f%/#?@\\\\]~', $host)) return false;
+            if (str_starts_with($host, '[')) {
+                if (!str_ends_with($host, ']') || !filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) return false;
+            } elseif (strpbrk($host, ':[]<>^|') !== false) {
+                return false;
+            }
             if ($scheme === 'https') return true;
-            return self::isLocalEnv() && self::isLocalHost($host);
+            $local = getenv('MYHOMLY_ENV') === 'local' || getenv('HOMLY_ENV') === 'local';
+
+            return $local && ($host === 'localhost' || $host === '127.0.0.1' || str_ends_with($host, '.localhost')
+                || (str_starts_with($host, '[') && inet_pton(substr($host, 1, -1)) === inet_pton('::1')));
         }
 
-        if (in_array($name, self::HREF_ATTRS, true) && ($scheme === 'mailto' || $scheme === 'tel')) {
-            return trim(substr($str, strlen($scheme) + 1)) !== '';
+        return in_array($name, self::HREF_ATTRS, true) && ($scheme === 'mailto' || $scheme === 'tel')
+            && self::trim($str, strlen($scheme) + 1) !== '';
+    }
+
+    private static function trim(string $value, int $start = 0, ?int $length = null): string
+    {
+        return preg_replace('/\A[\p{Z}\x{FEFF}\x09-\x0d]+|[\p{Z}\x{FEFF}\x09-\x0d]+\z/u', '', substr($value, $start, $length));
+    }
+
+    private static function truthy(mixed $value): bool
+    {
+        return $value !== null && $value !== false && $value !== '' && $value !== 0 && $value !== 0.0;
+    }
+
+    private static function htmlValue(string $value): string
+    {
+        return str_replace("\0", "\u{fffd}", $value);
+    }
+
+    private static function text(mixed $value): string
+    {
+        return match (true) {
+            $value === null => '',
+            is_bool($value) => $value ? 'true' : 'false',
+            is_array($value) => implode(',', array_map(self::text(...), $value)),
+            is_object($value) => '[object Object]',
+            is_int($value), is_float($value) => self::numberText((float) $value),
+            default => $value,
+        };
+    }
+
+    private static function numberText(float $number): string
+    {
+        if ($number == 0.0) return '0';
+        $value = json_encode($number, JSON_THROW_ON_ERROR);
+        if (!str_contains($value, 'e')) return $value;
+        [$mantissa, $exponent] = explode('e', $value);
+        if (str_ends_with($mantissa, '.0')) $mantissa = substr($mantissa, 0, -2);
+        $power = (int) $exponent;
+        if ($power < -6 || $power >= 21) return $mantissa.'e'.($power >= 0 ? '+' : '').$power;
+
+        $sign = $number < 0 ? '-' : '';
+        $unsigned = ltrim($mantissa, '-');
+        $dot = strpos($unsigned, '.');
+        $position = ($dot !== false ? $dot : strlen($unsigned)) + $power;
+        $digits = str_replace('.', '', $unsigned);
+        if ($position <= 0) return $sign.'0.'.str_repeat('0', -$position).$digits;
+        if ($position >= strlen($digits)) return $sign.str_pad($digits, $position, '0');
+
+        return $sign.substr($digits, 0, $position).'.'.substr($digits, $position);
+    }
+
+    private static function charge(array &$budget, int $nodes, int $bytes): void
+    {
+        $budget['nodes'] += $nodes;
+        $budget['bytes'] += $bytes;
+        self::checkLimit('max_rendered_nodes', $budget['nodes'], self::MAX_RENDERED_NODES);
+        self::checkLimit('max_rendered_bytes', $budget['bytes'], self::MAX_RENDERED_BYTES);
+    }
+
+    private static function checkLimit(string $name, int $used, int $maximum): void
+    {
+        if ($used > $maximum) {
+            throw new LimitExceeded($name, "render limit exceeded: $name ($maximum)");
         }
-
-        return false;
-    }
-
-    private static function isLocalEnv(): bool
-    {
-        return getenv('MYHOMLY_ENV') === 'local' || getenv('HOMLY_ENV') === 'local';
-    }
-
-    private static function isLocalHost(string $host): bool
-    {
-        $h = strtolower($host);
-        return in_array($h, ['localhost', '127.0.0.1', '[::1]', '::1'], true)
-            || str_ends_with($h, '.localhost');
-    }
-
-    /** Same conversion as `String(val)` on the client: null → '', bool → 'true'/'false'. */
-    private static function text(mixed $v): string
-    {
-        if ($v === null) return '';
-        if (is_bool($v)) return $v ? 'true' : 'false';
-        return (string) $v;
     }
 }
